@@ -463,6 +463,12 @@ export default class TerminalPlugin extends Plugin {
     }
   }
 
+  updateTabTitles(): void {
+    for (const leaf of this.app.workspace.getLeavesOfType(VIEW_TYPE_TERMINAL)) {
+      (leaf.view as TerminalView).getTabManager()?.updateTabTitles();
+    }
+  }
+
   updateTheme(): void {
     const leaves = this.app.workspace.getLeavesOfType(VIEW_TYPE_TERMINAL);
     for (const leaf of leaves) {

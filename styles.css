@@ -242,6 +242,8 @@
   color: var(--text-muted);
   background: transparent;
   user-select: none;
+  min-width: 0;
+  max-width: var(--lean-terminal-tab-max-width, 16rem);
 }
 
 .workspace-leaf-content[data-type="terminal-view"] .terminal-tab:hover {
@@ -265,6 +267,10 @@
 
 .workspace-leaf-content[data-type="terminal-view"] .terminal-tab-label {
   pointer-events: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
 }
 
 .workspace-leaf-content[data-type="terminal-view"] .terminal-tab-close {

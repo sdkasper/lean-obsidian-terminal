@@ -283,6 +283,7 @@ export class TerminalView extends ItemView {
         bufferSerial: tab.bufferSerial,
         resumeCommand: tab.resumeCommand,
         pinned: tab.pinned,
+        userNamed: tab.userNamed,
       });
     }
 
@@ -306,6 +307,7 @@ function sanitizeTab(raw: unknown): SavedTab {
       ? t.resumeCommand
       : undefined,
     pinned: typeof t.pinned === "boolean" ? t.pinned : undefined,
+    userNamed: typeof t.userNamed === "boolean" ? t.userNamed : undefined,
   };
 }
 
