@@ -1,7 +1,8 @@
 /**
  * Keep the terminal view across a plugin disable/update.
  *
- * onunload captures each terminal leaf's view state into `unload-state.json` in
+ * A cleanup registered last in onload (it runs before Obsidian closes the views)
+ * captures each terminal leaf's view state into `unload-state.json` in
  * the plugin folder (never data.json: the plugin's own async saveData may be
  * mid-write, and a broken data.json resets every setting). On the next load the
  * file is turned back into views, once, and deleted.

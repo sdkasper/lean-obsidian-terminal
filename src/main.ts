@@ -249,12 +249,18 @@ export default class TerminalPlugin extends Plugin {
       this.updateTheme();
     });
     this.themeObserver.observe(activeDocument.body, { attributes: true, attributeFilter: ["class"] });
+
+    // Capture the terminal for a disable/update. Obsidian runs registered cleanups
+    // newest first and closes this plugin's views before onunload runs, so this
+    // must stay the last thing onload registers: it runs while the tabs are alive.
+    // Only a successful capture lets the views skip the recent-sessions picker:
+    // with the setting off, or a failed write, the tabs go to recents as before.
+    this.register(() => {
+      this.unloading = this.captureUnloadState();
+    });
   }
 
   onunload(): void {
-    // Only a successful capture lets the views skip the recent-sessions picker:
-    // with the setting off, or a failed write, the tabs go to recents as before.
-    this.unloading = this.captureUnloadState();
     this.themeObserver?.disconnect();
     this.themeObserver = null;
     this.keyHandlerRegistry.clear();
