@@ -28,6 +28,23 @@ export function folderLabel(cwd: string): string {
 }
 
 /**
+ * Folder from an OSC 7 report ("file://host/path"): the path, percent-decoded
+ * (raw text if the decoding fails). "file:///C:/x" gives "C:/x". Anything that
+ * isn't a file URL gives undefined.
+ */
+export function parseOsc7(data: string): string | undefined {
+  const m = /^file:\/\/([^/]*)(\/.*)$/i.exec(data);
+  if (!m) return undefined;
+  let path = m[2];
+  try {
+    path = decodeURIComponent(path);
+  } catch {
+    // bad % sequence: keep the raw text
+  }
+  return path.replace(/^\/(?=[A-Za-z]:(?:\/|$))/, "");
+}
+
+/**
  * Drop a leading status glyph such as Claude Code's animated spinner (plus
  * emoji joiners and spaces). Only non-ASCII symbols go: ASCII punctuation such
  * as "[WIP]", "#12" or "~/x" is kept. Returns "" if nothing is left.
@@ -55,7 +72,10 @@ export interface TabNameInput {
   /** Name the user gave while a program with a status glyph was running. */
   sessionName?: string;
   userNamed: boolean;
+  /** Folder the tab was opened in. */
   cwd: string;
+  /** Folder the shell last reported (OSC 7); beats `cwd` for the folder label. */
+  liveCwd?: string;
 }
 
 /**
@@ -72,7 +92,7 @@ export function displayName(s: TabNameInput, useTitles: boolean): string {
   } else if (s.userNamed) {
     return s.name;
   }
-  const folder = folderLabel(s.cwd);
+  const folder = folderLabel(s.liveCwd ?? s.cwd);
   if (s.title) {
     // "Topic · Folder": say which project the session is in. Skip it when the
     // title already is the folder name (a plain shell prompt).

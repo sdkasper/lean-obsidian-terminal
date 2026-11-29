@@ -1,5 +1,5 @@
 import { Notice, App, FileSystemAdapter, TFile } from "obsidian";
-import { sanitizeTitle, isDefaultName, displayName, stripLeadingSymbols, folderLabel, leadingGlyph } from "./tab-title";
+import { sanitizeTitle, isDefaultName, displayName, stripLeadingSymbols, folderLabel, leadingGlyph, parseOsc7 } from "./tab-title";
 import type { AppWithDrag, ElectronWithWebUtils, ElectronWithClipboard, FileWithPath } from "./obsidian-internals";
 import { Terminal, type ILink } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -84,6 +84,8 @@ export interface TerminalSession {
   color: string;
   /** Working directory the shell was spawned in. */
   cwd: string;
+  /** Folder the shell last reported (OSC 7). In memory only; restore uses `cwd`. */
+  liveCwd?: string;
   /** Latest terminal title (OSC 0/2), sanitized. In memory only. */
   title?: string;
   /** Name the user gave while Claude Code (or another program with a status glyph) ran; dropped when it exits. In memory only. */
@@ -1155,6 +1157,18 @@ export class TerminalTabManager {
       })
     );
 
+    // Current folder (OSC 7): the tab's folder label follows the shell's `cd`.
+    session.parserDisposables.push(
+      terminal.parser.registerOscHandler(7, (data) => {
+        const dir = parseOsc7(data);
+        if (dir && dir !== session.liveCwd) {
+          session.liveCwd = dir;
+          this.updateTabLabel(session);
+        }
+        return false;
+      })
+    );
+
     terminal.onSelectionChange(() => {
       if (!this.settings.copyOnSelect) return;
       const text = terminal.getSelection();
@@ -1398,7 +1412,7 @@ export class TerminalTabManager {
     // the bare name: no " · Folder" suffix and no status glyph.
     const titles = this.settings.useTerminalTitleForTabs;
     const inSession = titles && !!leadingGlyph(session.title ?? "");
-    const bareTitle = stripLeadingSymbols(session.title ?? "") || folderLabel(session.cwd) || session.name;
+    const bareTitle = stripLeadingSymbols(session.title ?? "") || folderLabel(session.liveCwd ?? session.cwd) || session.name;
     const shown = inSession
       ? session.sessionName ?? bareTitle
       : session.userNamed

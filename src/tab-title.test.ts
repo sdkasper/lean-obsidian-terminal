@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeTitle, isDefaultName, folderLabel, displayName, stripLeadingSymbols, leadingGlyph } from "./tab-title";
+import { sanitizeTitle, isDefaultName, folderLabel, displayName, stripLeadingSymbols, leadingGlyph, parseOsc7 } from "./tab-title";
 
 describe("sanitizeTitle", () => {
   it("removes control characters and escape bytes", () => {
@@ -128,5 +128,38 @@ describe("leadingGlyph", () => {
   });
   it("finds the idle star glyph", () => {
     expect(leadingGlyph("\u2733 Topic")).toBe("\u2733");
+  });
+});
+
+describe("parseOsc7", () => {
+  it("returns the path, with or without a host", () => {
+    expect(parseOsc7("file://mac.local/Users/j/Tech")).toBe("/Users/j/Tech");
+    expect(parseOsc7("file:///Users/j/Tech")).toBe("/Users/j/Tech");
+  });
+  it("decodes percent-encoded spaces and accepts raw spaces", () => {
+    expect(parseOsc7("file:///Users/j/My%20Docs")).toBe("/Users/j/My Docs");
+    expect(parseOsc7("file://host/Users/j/My Docs")).toBe("/Users/j/My Docs");
+  });
+  it("handles the Windows drive form", () => {
+    expect(parseOsc7("file:///C:/Users/j")).toBe("C:/Users/j");
+    expect(parseOsc7("file://pc/C:/")).toBe("C:/");
+  });
+  it("keeps the raw text when a % sequence is bad", () => {
+    expect(parseOsc7("file:///tmp/100%/x")).toBe("/tmp/100%/x");
+  });
+  it("ignores anything else", () => {
+    expect(parseOsc7("")).toBeUndefined();
+    expect(parseOsc7("hello")).toBeUndefined();
+    expect(parseOsc7("http://x/y")).toBeUndefined();
+    expect(parseOsc7("file://hostonly")).toBeUndefined();
+  });
+});
+
+describe("displayName with liveCwd", () => {
+  it("uses the live folder over the opened-in folder", () => {
+    const s = { name: "Terminal 1", title: "Topic", userNamed: false, cwd: "/v", liveCwd: "/v/Tech" };
+    expect(displayName(s, true)).toBe("Topic \u00b7 Tech");
+    expect(displayName({ ...s, title: undefined }, true)).toBe("Tech");
+    expect(displayName({ ...s, liveCwd: undefined }, true)).toBe("Topic \u00b7 v");
   });
 });

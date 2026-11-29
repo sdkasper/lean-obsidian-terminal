@@ -11,10 +11,12 @@ const BASH_SCRIPT = `
 # Lean Terminal - shell integration for bash
 if [ -n "$__LOT_SHELL_INTEGRATION" ]; then return 0 2>/dev/null || exit 0; fi
 __LOT_SHELL_INTEGRATION=1
+__lot_osc7() { printf '\\e]7;file://%s%s\\e\\\\' "$HOSTNAME" "$PWD"; }
 __lot_prompt_command() {
   local ec="$?"
   printf '\\e]133;D;%s\\e\\\\' "$ec"
   printf '\\e]133;A\\e\\\\'
+  __lot_osc7
 }
 if [ -n "$PROMPT_COMMAND" ]; then
   PROMPT_COMMAND="__lot_prompt_command;\${PROMPT_COMMAND}"
@@ -24,6 +26,7 @@ fi
 PS0='$(__lot_preexec)'
 __lot_preexec() { printf '\\e]133;B\\e\\\\'; }
 printf '\\e]133;A\\e\\\\'
+__lot_osc7
 `.trim();
 
 const ZSH_SCRIPT = `
@@ -36,16 +39,20 @@ if [[ -n "$__LOT_USER_ZDOTDIR" ]]; then
 elif [[ -f "$HOME/.zshrc" ]]; then
   source "$HOME/.zshrc"
 fi
+__lot_osc7() { printf '\\e]7;file://%s%s\\e\\\\' "$HOST" "$PWD"; }
 __lot_precmd() {
   local ec="$?"
   printf '\\e]133;D;%s\\e\\\\' "$ec"
   printf '\\e]133;A\\e\\\\'
+  __lot_osc7
 }
 __lot_preexec() { printf '\\e]133;B\\e\\\\'; }
 autoload -Uz add-zsh-hook
 add-zsh-hook precmd __lot_precmd
 add-zsh-hook preexec __lot_preexec
+add-zsh-hook chpwd __lot_osc7
 printf '\\e]133;A\\e\\\\'
+__lot_osc7
 `.trim();
 
 const PWSH_SCRIPT = `
@@ -54,15 +61,23 @@ if ($env:__LOT_SHELL_INTEGRATION) { return }
 $env:__LOT_SHELL_INTEGRATION = "1"
 $__lot_esc = [char]27
 $__lot_original_prompt = $function:prompt
+function __lot_osc7 {
+    if ($PWD.Provider.Name -ne 'FileSystem') { return }
+    $p = $PWD.ProviderPath.Replace('\\', '/')
+    if ($p -match '^[A-Za-z]:') { $p = "/$p" }
+    [Console]::Out.Write("$__lot_esc]7;file://$p$__lot_esc\\")
+}
 function prompt {
     $ec = $global:LASTEXITCODE
     [Console]::Out.Write("$__lot_esc]133;D;$ec$__lot_esc\\")
     [Console]::Out.Write("$__lot_esc]133;A$__lot_esc\\")
+    __lot_osc7
     $result = & $__lot_original_prompt
     [Console]::Out.Write("$__lot_esc]133;B$__lot_esc\\")
     return $result
 }
 [Console]::Out.Write("$__lot_esc]133;A$__lot_esc\\")
+__lot_osc7
 `.trim();
 
 function joinPath(...parts: string[]): string {

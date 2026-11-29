@@ -30,4 +30,12 @@ describe("PowerShell integration", () => {
     expect(writtenScript).not.toContain("`e]133");
     expect(writtenScript).toContain("$__lot_esc]133;D;$ec$__lot_esc\\");
   });
+
+  it("reports the current folder with OSC 7", () => {
+    getShellIntegration("C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe", "C:\\plugin");
+
+    expect(writtenScript).toContain("$__lot_esc]7;file://$p$__lot_esc\\");
+    expect(writtenScript).toContain("ProviderPath");
+    expect(writtenScript).toContain("Replace('\\', '/')");
+  });
 });
