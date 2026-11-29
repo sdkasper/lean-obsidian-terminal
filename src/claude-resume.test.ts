@@ -1,7 +1,7 @@
 import { describe, it, expect } from "vitest";
 import {
   parseClaudeRecord, parseSessionFile, parsePsTable, findTabClaude, parseProcStart,
-  startMatches, guardDecision, ResumeTracker, makeThrottle, type ClaudeRecord, type SessionFile,
+  startMatches, guardDecision, ResumeTracker, ResumeClaims, makeThrottle, type ClaudeRecord, type SessionFile,
 } from "./claude-resume";
 
 const ID = "ba1b35f6-3dca-44df-b1c1-3577191339f9";
@@ -193,5 +193,28 @@ describe("makeThrottle", () => {
     expect(th()).toBe(false);
     now = 3000;
     expect(th()).toBe(true);
+  });
+});
+
+describe("ResumeClaims", () => {
+  const holds = (o: { cmd?: string }) => o.cmd !== undefined;
+  it("refuses a second tab while the first still holds the session", () => {
+    const c = new ResumeClaims<{ cmd?: string }>();
+    const a = { cmd: "x" }, b = { cmd: "x" };
+    expect(c.claim("s1", a, holds)).toBe(true);
+    expect(c.claim("s1", b, holds)).toBe(false);
+    expect(c.claim("s1", a, holds)).toBe(true); // the owner may ask again
+    expect(c.claim("s2", b, holds)).toBe(true); // other sessions are free
+  });
+  it("lets another tab in once the owner no longer holds it or released it", () => {
+    const c = new ResumeClaims<{ cmd?: string }>();
+    const a = { cmd: "x" as string | undefined }, b = { cmd: "x" }, d = { cmd: "x" };
+    c.claim("s1", a, holds);
+    a.cmd = undefined; // cleared
+    expect(c.claim("s1", b, holds)).toBe(true);
+    c.release(b);
+    expect(c.holdsAny(b)).toBe(false);
+    expect(c.claim("s1", d, holds)).toBe(true);
+    expect(c.holdsAny(d)).toBe(true);
   });
 });

@@ -151,6 +151,10 @@ export class ResumeTracker {
     this.tornDown = true;
   }
 
+  get isTornDown(): boolean {
+    return this.tornDown;
+  }
+
   /** The resume command was written to the shell. */
   onWrite(): void {
     this.wrote = true;
@@ -212,6 +216,36 @@ export class ResumeTracker {
     this.recordSinceWrite = false;
     this.wrote = false;
     this.commandStarted = false;
+  }
+}
+
+/**
+ * Which tab runs each session's resume. A disable kills every tab's Claude, so
+ * two tabs that held the same session both find no live process and would both
+ * resume it; the second one to ask is refused here. A claim counts only while
+ * its owner still holds that resume (`stillHolds`), so a cleared or closed tab
+ * never blocks another. It only has to cover the gap before the owner's Claude
+ * writes its session file: once that record is read the claim is released and
+ * the running-session guard sees the live process.
+ */
+export class ResumeClaims<T> {
+  private owners = new Map<string, T>();
+
+  /** True when `owner` may resume `sessionId` (and now holds the claim). */
+  claim(sessionId: string, owner: T, stillHolds: (o: T) => boolean): boolean {
+    const current = this.owners.get(sessionId);
+    if (current !== undefined && current !== owner && stillHolds(current)) return false;
+    this.owners.set(sessionId, owner);
+    return true;
+  }
+
+  release(owner: T): void {
+    for (const [id, o] of this.owners) if (o === owner) this.owners.delete(id);
+  }
+
+  holdsAny(owner: T): boolean {
+    for (const o of this.owners.values()) if (o === owner) return true;
+    return false;
   }
 }
 

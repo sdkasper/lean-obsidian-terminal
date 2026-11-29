@@ -16,14 +16,14 @@ vi.mock("obsidian", () => ({
 }));
 
 import { TerminalTabManager } from "./terminal-tab-manager";
-import { ResumeTracker } from "./claude-resume";
+import { ResumeTracker, ResumeClaims } from "./claude-resume";
 
 const ID = "ba1b35f6-3dca-44df-b1c1-3577191339f9";
 const CMD = `claude --resume ${ID}`;
 
 type Handler = (data: string) => boolean;
 
-function setup(opts: { feature: boolean; sessionFiles?: unknown[]; alive?: number[]; resumePid?: number }) {
+function setup(opts: { feature: boolean; sessionFiles?: unknown[]; alive?: number[]; resumePid?: number; claims?: ResumeClaims<unknown> }) {
   const handlers: Handler[] = [];
   const writes: string[] = [];
   const saves = vi.fn();
@@ -42,6 +42,7 @@ function setup(opts: { feature: boolean; sessionFiles?: unknown[]; alive?: numbe
   mgr.settings = { resumeClaudeOnRestore: opts.feature };
   mgr.requestSaveLayout = saves;
   mgr.resumeFeatureOn = () => opts.feature;
+  mgr.resumeClaims = opts.claims ?? new ResumeClaims();
   mgr.readSessionFiles = () => opts.sessionFiles ?? [];
   mgr.guardProbe = () => ({ alive: (p: number) => (opts.alive ?? []).includes(p), lstart: () => "Sun Nov 29 10:38:42 2026" });
   (mgr as unknown as { setupAutoResume: (s: unknown, t: unknown) => void }).setupAutoResume = (
@@ -136,6 +137,88 @@ describe("auto resume: running-session guard", () => {
   });
 });
 
+describe("auto resume: two tabs on one session", () => {
+  it("only the first tab to reach its prompt resumes; the second gets the Notice", () => {
+    const claims = new ResumeClaims<unknown>();
+    const a = setup({ feature: true, claims });
+    const b = setup({ feature: true, claims });
+    a.promptA();
+    b.promptA();
+    expect(a.writes).toEqual([CMD + "\r"]);
+    expect(b.writes).toEqual([]);
+    expect(notices).toEqual(["Claude session still running elsewhere: not resumed."]);
+    expect(b.session.resumeCommand).toBe(CMD);
+  });
+  it("a tab whose resume was cleared doesn't block another", () => {
+    const claims = new ResumeClaims<unknown>();
+    const a = setup({ feature: true, claims });
+    const b = setup({ feature: true, claims });
+    a.promptA();
+    a.session.resumeCommand = undefined;
+    b.promptA();
+    expect(b.writes).toEqual([CMD + "\r"]);
+    expect(notices).toEqual([]);
+  });
+  it("the tab's own exiting Claude: the waiting tab keeps its claim, a second tab is refused", () => {
+    const claims = new ResumeClaims<unknown>();
+    const files = [{ pid: 100, sessionId: ID, procStart: "Sun Nov 29 10:38:42 2026" }];
+    const alive = [100];
+    const a = setup({ feature: true, claims, sessionFiles: files, alive, resumePid: 100 });
+    const b = setup({ feature: true, claims, sessionFiles: files, alive, resumePid: 200 });
+    a.promptA(); // waits for pid 100
+    alive.length = 0; // the old Claude is gone before a's next tick: the guard says go for both
+    b.promptA(); // only a's claim stops b
+    expect(b.writes).toEqual([]);
+    vi.advanceTimersByTime(250);
+    expect(a.writes).toEqual([CMD + "\r"]);
+    expect(b.writes).toEqual([]);
+    expect(notices).toHaveLength(1);
+  });
+  it("a skipped tab releases only its own claim", () => {
+    const claims = new ResumeClaims<unknown>();
+    const a = setup({ feature: true, claims });
+    const b = setup({ feature: true, claims });
+    const c = setup({ feature: true, claims });
+    a.promptA();
+    b.promptA();
+    c.promptA();
+    expect(c.writes).toEqual([]);
+    expect(claims.holdsAny(a.session)).toBe(true);
+  });
+  it("clearResume and teardown release the claim", () => {
+    const claims = new ResumeClaims<unknown>();
+    const a = setup({ feature: true, claims });
+    a.promptA();
+    expect(claims.holdsAny(a.session)).toBe(true);
+    const proto = TerminalTabManager.prototype as unknown as Record<string, (s: unknown) => void>;
+    const mgr = { resumeClaims: claims, claims: proto.claims, requestSaveLayout: () => {} };
+    proto.clearResume.call(mgr, a.session);
+    expect(claims.holdsAny(a.session)).toBe(false);
+
+    const b = setup({ feature: true, claims });
+    b.promptA();
+    expect(claims.holdsAny(b.session)).toBe(true);
+    const torn = {
+      ...b.session, autocomplete: undefined, parserDisposables: [],
+      pty: { kill: () => {} }, terminal: { dispose: () => {} },
+      containerEl: { remove: () => {} }, dragLabel: { remove: () => {} },
+    };
+    claims.release(b.session);
+    claims.claim(ID, torn, () => true);
+    proto.teardownSession.call(mgr, torn);
+    expect(claims.holdsAny(torn)).toBe(false);
+  });
+  it("a torn-down tab doesn't block another", () => {
+    const claims = new ResumeClaims<unknown>();
+    const a = setup({ feature: true, claims });
+    const b = setup({ feature: true, claims });
+    a.promptA();
+    a.session.claude.teardown();
+    b.promptA();
+    expect(b.writes).toEqual([CMD + "\r"]);
+  });
+});
+
 describe("record discovery (applyClaudeRecord)", () => {
   function tab(over: Record<string, unknown> = {}) {
     const saves = vi.fn();
@@ -155,6 +238,15 @@ describe("record discovery (applyClaudeRecord)", () => {
     return { session, apply, saves, mgr };
   }
 
+  it("releases the tab's claim once its record is read (the guard covers it from then on)", () => {
+    const t = tab({ resumeCommand: CMD });
+    const claims = new ResumeClaims<unknown>();
+    t.mgr.resumeClaims = claims;
+    t.mgr.claims = (TerminalTabManager.prototype as unknown as Record<string, unknown>).claims;
+    claims.claim(ID, t.session, () => true);
+    t.apply(new Map([[50, [60]]]));
+    expect(claims.holdsAny(t.session)).toBe(false);
+  });
   it("stores the session of a direct child and saves the layout", () => {
     const t = tab();
     t.apply(new Map([[50, [60]]]));

@@ -17,7 +17,7 @@ import {
 import { planTabCwd } from "./tab-cwd";
 import {
   ResumeTracker, parseClaudeRecord, parsePsTable, findTabClaude, parseSessionFile,
-  guardDecision, makeThrottle, type GuardDecision, type ClaudeRecord, type GuardProbe,
+  guardDecision, makeThrottle, ResumeClaims, type GuardDecision, type ClaudeRecord, type GuardProbe,
 } from "./claude-resume";
 import { encodeProjectDir } from "./claude-sessions";
 import { PasteConfirmModal } from "./paste-confirm-modal";
@@ -343,6 +343,9 @@ type PathTarget =
 /** Cache stat results so hovering/redrawing lines does not re-hit the disk. */
 const fileExistsCache = new Map<string, boolean>();
 
+/** One claim list for every terminal view, so two tabs never resume the same Claude session. */
+const sharedResumeClaims = new ResumeClaims<TerminalSession>();
+
 /** True if the absolute path exists and is a regular file (cached). */
 function isExistingFile(absPath: string): boolean {
   const cached = fileExistsCache.get(absPath);
@@ -489,6 +492,7 @@ export class TerminalTabManager {
 
   /** Drop the stored resume fields (the session ended, failed to resume, or runs elsewhere). */
   private clearResume(session: TerminalSession): void {
+    this.claims().release(session);
     if (!session.resumeCommand && session.resumeCwd === undefined && session.resumePid === undefined) return;
     session.resumeCommand = undefined;
     session.resumeCwd = undefined;
@@ -538,6 +542,20 @@ export class TerminalTabManager {
         }
       },
     };
+  }
+
+  /** The claim list shared by every terminal view of this plugin; tests set their own. */
+  private resumeClaims?: ResumeClaims<TerminalSession>;
+  private claims(): ResumeClaims<TerminalSession> {
+    return this.resumeClaims ?? sharedResumeClaims;
+  }
+
+  /** False when another live tab of this plugin is already resuming the same session. */
+  private claimResume(session: TerminalSession): boolean {
+    const command = session.resumeCommand;
+    if (!command) return false;
+    const id = command.slice("claude --resume ".length);
+    return this.claims().claim(id, session, (o) => o.resumeCommand === command && !o.claude.isTornDown);
   }
 
   /** Running-session guard for the tab's stored `claude --resume <id>`. */
@@ -593,6 +611,7 @@ export class TerminalTabManager {
     const skip = (): void => {
       executed = true;
       cleanup();
+      this.claims().release(session);
       // The stored fields stay: when the other copy ends, the next restart resumes.
       new Notice("Claude session still running elsewhere: not resumed.");
     };
@@ -639,6 +658,7 @@ export class TerminalTabManager {
       // saved command and look again shortly, so a late shell still gets it.
       if (!session.pty.isRunning) { rearm(); return; }
       if (feature) {
+        if (!this.claimResume(session)) { skip(); return; }
         const d = this.evaluateGuard(session);
         if (d === "skip") { skip(); return; }
         if (d === "wait") { startWait(); return; }
@@ -738,6 +758,8 @@ export class TerminalTabManager {
     if (!this.recordIsResumable(rec)) return;
     session.claude.onRecord();
     const command = `claude --resume ${rec.sessionId}`;
+    // The claimed session's live process is visible to the running-session guard from here on.
+    if (session.resumeCommand === command) this.claims().release(session);
     if (session.resumeCommand !== command || session.resumeCwd !== rec.cwd || session.resumePid !== rec.pid) {
       session.resumeCommand = command;
       session.resumeCwd = rec.cwd;
@@ -1469,6 +1491,7 @@ export class TerminalTabManager {
 
   private teardownSession(session: TerminalSession): void {
     session.claude.teardown(); // from here nothing clears the stored resume fields
+    this.claims().release(session);
     session.autocomplete?.dispose();
     for (const d of session.parserDisposables) d.dispose();
     session.parserDisposables = [];
