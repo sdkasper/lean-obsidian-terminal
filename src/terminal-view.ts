@@ -6,7 +6,7 @@ import { pushRecentSession } from "./recent-sessions";
 import { requireNode, nodeProcess } from "./node-api";
 import { handleEscapeKey } from "./escape-focus";
 import type TerminalPlugin from "./main";
-import type { SavedViewState, SavedTab } from "./session-state";
+import { RESUME_CMD_RE, type SavedViewState, type SavedTab } from "./session-state";
 
 export class TerminalView extends ItemView {
   private plugin: TerminalPlugin;
@@ -201,7 +201,9 @@ export class TerminalView extends ItemView {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.statusBarEl = null;
-    this.tabManager?.destroyAll();
+    // A plugin unload must not push every tab into the recent-sessions picker:
+    // the tabs come back by themselves (see unload-state.ts).
+    this.tabManager?.destroyAll(!this.plugin.unloading);
     this.tabManager = null;
   }
 
@@ -282,6 +284,8 @@ export class TerminalView extends ItemView {
         cwd: tab.cwd,
         bufferSerial: tab.bufferSerial,
         resumeCommand: tab.resumeCommand,
+        resumeCwd: tab.resumeCwd,
+        resumePid: tab.resumePid,
         pinned: tab.pinned,
       });
     }
@@ -292,11 +296,9 @@ export class TerminalView extends ItemView {
   }
 }
 
-// UUID v4 format: validate resumeCommand matches "claude --resume <uuid>" pattern only
-const RESUME_CMD_RE = /^claude --resume [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function sanitizeTab(raw: unknown): SavedTab {
+export function sanitizeTab(raw: unknown): SavedTab {
   const t = (raw && typeof raw === "object" ? raw : {}) as Partial<SavedTab>;
+  const resumeOk = typeof t.resumeCommand === "string" && RESUME_CMD_RE.test(t.resumeCommand);
   return {
     name: typeof t.name === "string" ? t.name : "Terminal",
     color: typeof t.color === "string" ? t.color : "",
@@ -304,6 +306,12 @@ function sanitizeTab(raw: unknown): SavedTab {
     bufferSerial: typeof t.bufferSerial === "string" ? t.bufferSerial : undefined,
     resumeCommand: typeof t.resumeCommand === "string" && RESUME_CMD_RE.test(t.resumeCommand)
       ? t.resumeCommand
+      : undefined,
+    resumeCwd: resumeOk && typeof t.resumeCwd === "string" && t.resumeCwd.startsWith("/")
+      ? t.resumeCwd
+      : undefined,
+    resumePid: resumeOk && typeof t.resumePid === "number" && Number.isInteger(t.resumePid) && t.resumePid > 0
+      ? t.resumePid
       : undefined,
     pinned: typeof t.pinned === "boolean" ? t.pinned : undefined,
   };

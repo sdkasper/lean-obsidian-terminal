@@ -358,6 +358,11 @@ export class PtyManager {
     });
   }
 
+  /** The shell's process id while it runs, else null. */
+  get pid(): number | null {
+    return this.ptyProcess ? this.ptyProcess.pid : null;
+  }
+
   /** True once a shell has been spawned and until it is killed. */
   get isRunning(): boolean {
     return this.ptyProcess !== null;

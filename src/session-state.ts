@@ -22,6 +22,13 @@ export interface SavedTab {
    * (e.g. "claude --resume <uuid>").
    */
   resumeCommand?: string;
+  /**
+   * Folder the Claude session was started in. Restore spawns the shell here so
+   * `claude --resume <id>` finds the session (Claude keys sessions by folder).
+   */
+  resumeCwd?: string;
+  /** Pid of the Claude process that owned the session when captured (see the running-session guard). */
+  resumePid?: number;
   /** Whether this tab was pinned when state was captured. */
   pinned?: boolean;
 }
@@ -41,3 +48,9 @@ export interface RecentSession extends SavedTab {
   /** Epoch ms when the tab was closed. */
   closedAt: number;
 }
+
+/** Claude session ids are UUID v4. */
+export const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+
+/** `claude --resume <uuid>`: the only resume command that is ever stored or run. */
+export const RESUME_CMD_RE = /^claude --resume [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;

@@ -9,10 +9,11 @@ import { refreshClaudeRegistry, resumeClaudeSession } from "./claude-sessions";
 import type { SavedViewState } from "./session-state";
 import type { TerminalTabManager } from "./terminal-tab-manager";
 import { KeyHandlerRegistry, type TerminalKeyHandler } from "./key-handler-registry";
-import { requireNode } from "./node-api";
+import { requireNode, nodeProcess } from "./node-api";
 import { pickTerminalLeaf } from "./terminal-leaf";
 import { resolveLastSeen, shouldShowNotice } from "./update-notice";
 import { UpdateNoticeModal } from "./update-notice-modal";
+import { readUnloadState, writeUnloadState, deleteUnloadState } from "./unload-state";
 
 // Public API types for downstream plugins (e.g. companion key-binding plugins).
 export type { TerminalSession } from "./terminal-tab-manager";
@@ -28,6 +29,10 @@ export default class TerminalPlugin extends Plugin {
   private themeObserver: MutationObserver | null = null;
   /** False on a fresh install (no data.json yet); read by the update notice. */
   private hadSavedData = false;
+  /** Plugin folder; set in onload. Holds unload-state.json. */
+  private pluginDir = "";
+  /** True once onunload has run: the views are being torn down, not closed by the user. */
+  unloading = false;
 
   /**
    * Public API. Register a key handler invoked on every keystroke in every terminal
@@ -64,6 +69,7 @@ export default class TerminalPlugin extends Plugin {
       adapter.getBasePath(),
       this.app.vault.configDir, "plugins", this.manifest.id
     );
+    this.pluginDir = pluginDir;
     this.binaryManager = new BinaryManager(pluginDir);
     this.binaryManager.checkInstalled();
 
@@ -195,6 +201,13 @@ export default class TerminalPlugin extends Plugin {
 
     this.app.workspace.onLayoutReady(() => void this.maybeShowUpdateNotice());
 
+    // Bring the terminal back after a disable/enable or an update. Runs at once when the
+    // layout is already ready (re-enable); the 0 ms timer lets the old instance's detach
+    // timer (queued in its onunload) run first.
+    this.app.workspace.onLayoutReady(() => {
+      window.setTimeout(() => void this.restoreUnloadedViews(), 0);
+    });
+
     this.registerEvent(
       this.app.workspace.on("file-menu", (menu, abstractFile) => {
         const vaultRelDir = abstractFile instanceof TFolder
@@ -239,6 +252,9 @@ export default class TerminalPlugin extends Plugin {
   }
 
   onunload(): void {
+    // Only a successful capture lets the views skip the recent-sessions picker:
+    // with the setting off, or a failed write, the tabs go to recents as before.
+    this.unloading = this.captureUnloadState();
     this.themeObserver?.disconnect();
     this.themeObserver = null;
     this.keyHandlerRegistry.clear();
@@ -247,6 +263,72 @@ export default class TerminalPlugin extends Plugin {
     window.setTimeout(() => {
       this.app.workspace.detachLeavesOfType(VIEW_TYPE_TERMINAL);
     }, 0);
+  }
+
+  /**
+   * Keep the terminal view across a disable/update (resume-on-restore setting).
+   * Synchronous and before the detach timer: the leaves still hold their state.
+   * Written to a file of its own, never data.json (see unload-state.ts).
+   */
+  private resumeEnabled(): boolean {
+    return this.settings.resumeClaudeOnRestore && nodeProcess.platform !== "win32" && !!this.pluginDir;
+  }
+
+  /** True when the capture was written (or there was nothing to keep). */
+  private captureUnloadState(): boolean {
+    if (!this.resumeEnabled()) return false;
+    try {
+      const states = this.app.workspace
+        .getLeavesOfType(VIEW_TYPE_TERMINAL)
+        .map((leaf) => leaf.getViewState().state);
+      const path = requireNode("path");
+      writeUnloadState(requireNode("fs"), this.pluginDir, (...p) => path.join(...p), states);
+      return true;
+    } catch (err) {
+      console.error("[lean-terminal] Could not save the terminal state for reload:", err);
+      return false;
+    }
+  }
+
+  /**
+   * Re-open one view per captured pane, once. Opens nothing when a terminal leaf
+   * already exists (Obsidian restored it from the layout); deletes the file then too.
+   */
+  private async restoreUnloadedViews(): Promise<void> {
+    if (!this.pluginDir) return;
+    const fs = requireNode("fs");
+    const path = requireNode("path");
+    const join = (...p: string[]): string => path.join(...p);
+    if (!this.resumeEnabled()) {
+      deleteUnloadState(fs, this.pluginDir, join); // a stale capture must not reopen later
+      return;
+    }
+    const entries = readUnloadState(fs, this.pluginDir, join);
+    if (entries === null) return;
+    if (this.app.workspace.getLeavesOfType(VIEW_TYPE_TERMINAL).length > 0) {
+      deleteUnloadState(fs, this.pluginDir, join);
+      return;
+    }
+    let opened = 0;
+    for (const entry of entries) {
+      const leaf = this.newTerminalLeaf();
+      if (!leaf) continue;
+      await leaf.setViewState({
+        type: VIEW_TYPE_TERMINAL,
+        state: entry as Record<string, unknown>,
+      });
+      opened++;
+    }
+    if (opened > 0 || entries.length === 0) deleteUnloadState(fs, this.pluginDir, join);
+  }
+
+  private newTerminalLeaf(): WorkspaceLeaf | null {
+    switch (this.settings.defaultLocation) {
+      case "right":       return this.app.workspace.getRightLeaf(false);
+      case "tab":         return this.app.workspace.getLeaf("tab");
+      case "split-right": return this.app.workspace.getLeaf("split", "vertical");
+      default:            return this.app.workspace.getLeaf("split", "horizontal");
+    }
   }
 
   async activateTerminal(): Promise<void> {

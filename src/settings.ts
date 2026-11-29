@@ -69,6 +69,8 @@ export interface TerminalPluginSettings {
   // Claude Code integration — all gated on enableClaudeIntegration
   enableClaudeIntegration: boolean;
   claudeSessionsDir: string;
+  /** Tabs running Claude resume their session after a restart, update or disable/enable. */
+  resumeClaudeOnRestore: boolean;
   claudeRegistryPath: string;
   claudeSessionsMax: number;
   tabColorTintsBackground: boolean;
@@ -114,6 +116,7 @@ export const DEFAULT_SETTINGS: TerminalPluginSettings = {
   recentSessions: [],
   enableClaudeIntegration: false,
   claudeSessionsDir: "",
+  resumeClaudeOnRestore: false,
   claudeRegistryPath: "claude-sessions.md",
   claudeSessionsMax: 25,
   tabColorTintsBackground: true,
@@ -517,6 +520,11 @@ export class TerminalSettingTab extends PluginSettingTab {
             name: "Enable Claude Code integration",
             desc: "Detect Claude sessions, register a uri handler for in-app resume links, and show Claude sessions in the restore picker.",
             control: { type: "toggle", key: "enableClaudeIntegration" },
+          },
+          {
+            name: "Resume Claude sessions on restore",
+            desc: "After a plugin update, a disable/enable or an Obsidian restart, bring the terminal back with its tabs and resume each Claude Code session in the folder it was started in. Not available on Windows.",
+            control: { type: "toggle", key: "resumeClaudeOnRestore" },
           },
           {
             name: "Claude sessions directory",
@@ -1387,6 +1395,18 @@ export class TerminalSettingTab extends PluginSettingTab {
           this.plugin.settings.enableClaudeIntegration = value;
           await this.plugin.saveSettings();
           this.refresh();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Resume Claude sessions on restore")
+      .setDesc(
+        "After a plugin update, a disable/enable or an Obsidian restart, bring the terminal back with its tabs and resume each Claude Code session in the folder it was started in. Not available on Windows."
+      )
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.resumeClaudeOnRestore).onChange(async (value) => {
+          this.plugin.settings.resumeClaudeOnRestore = value;
+          await this.plugin.saveSettings();
         })
       );
 
