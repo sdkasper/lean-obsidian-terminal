@@ -243,7 +243,6 @@
   background: transparent;
   user-select: none;
   min-width: 0;
-  max-width: var(--lean-terminal-tab-max-width, 16rem);
 }
 
 .workspace-leaf-content[data-type="terminal-view"] .terminal-tab:hover {
@@ -268,9 +267,16 @@
 .workspace-leaf-content[data-type="terminal-view"] .terminal-tab-label {
   pointer-events: none;
   overflow: hidden;
-  text-overflow: ellipsis;
   white-space: nowrap;
   min-width: 0;
+  max-width: var(--lean-terminal-tab-label-max-width, 16ch);
+}
+
+/* Long names fade out instead of ending in an ellipsis. The class is added by
+   the tab manager only when the text overflows, so short names stay solid. */
+.workspace-leaf-content[data-type="terminal-view"] .terminal-tab-label.is-overflowing {
+  -webkit-mask-image: linear-gradient(to right, black 85%, transparent);
+  mask-image: linear-gradient(to right, black 85%, transparent);
 }
 
 .workspace-leaf-content[data-type="terminal-view"] .terminal-tab-close {
@@ -280,6 +286,7 @@
   border-radius: 2px;
   width: 16px;
   height: 16px;
+  flex-shrink: 0; /* a long label must not squeeze the button */
   display: flex;
   align-items: center;
   justify-content: center;
