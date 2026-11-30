@@ -6,6 +6,7 @@ import { BinaryManager } from "./binary-manager";
 import { ThemeRegistry } from "./theme-registry";
 import { openRecentSessionPicker } from "./recent-sessions";
 import { refreshClaudeRegistry, resumeClaudeSession } from "./claude-sessions";
+import { leafForLocation } from "./terminal-opener";
 import type { SavedViewState } from "./session-state";
 import type { TerminalTabManager } from "./terminal-tab-manager";
 import { KeyHandlerRegistry, type TerminalKeyHandler } from "./key-handler-registry";
@@ -184,7 +185,7 @@ export default class TerminalPlugin extends Plugin {
     // so that flipping the setting doesn't require a plugin reload.
     this.registerObsidianProtocolHandler("lean-terminal", (params) => {
       if (params.resume) {
-        void resumeClaudeSession(this, params.resume);
+        void resumeClaudeSession(this, params.resume, params.cwd ? decodeURIComponent(params.cwd) : undefined);
       } else if (params.cwd) {
         void this.openTerminalAt(decodeURIComponent(params.cwd));
       }
@@ -261,21 +262,7 @@ export default class TerminalPlugin extends Plugin {
       return;
     }
 
-    let leaf: WorkspaceLeaf | null;
-    switch (this.settings.defaultLocation) {
-      case "right":
-        leaf = this.app.workspace.getRightLeaf(false);
-        break;
-      case "tab":
-        leaf = this.app.workspace.getLeaf("tab");
-        break;
-      case "split-right":
-        leaf = this.app.workspace.getLeaf("split", "vertical");
-        break;
-      default: // "bottom"
-        leaf = this.app.workspace.getLeaf("split", "horizontal");
-        break;
-    }
+    const leaf = leafForLocation(this.app.workspace, this.settings.defaultLocation);
 
     if (leaf) {
       const savedState = this.settings.lastViewState;
@@ -376,13 +363,7 @@ export default class TerminalPlugin extends Plugin {
       return;
     }
 
-    let leaf: WorkspaceLeaf | null;
-    switch (this.settings.defaultLocation) {
-      case "right":       leaf = this.app.workspace.getRightLeaf(false); break;
-      case "tab":         leaf = this.app.workspace.getLeaf("tab"); break;
-      case "split-right": leaf = this.app.workspace.getLeaf("split", "vertical"); break;
-      default:            leaf = this.app.workspace.getLeaf("split", "horizontal"); break;
-    }
+    const leaf = leafForLocation(this.app.workspace, this.settings.defaultLocation);
     if (!leaf) return;
 
     await leaf.setViewState({
