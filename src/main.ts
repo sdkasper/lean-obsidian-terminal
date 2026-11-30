@@ -184,7 +184,7 @@ export default class TerminalPlugin extends Plugin {
     // so that flipping the setting doesn't require a plugin reload.
     this.registerObsidianProtocolHandler("lean-terminal", (params) => {
       if (params.resume) {
-        void resumeClaudeSession(this, params.resume);
+        void resumeClaudeSession(this, params.resume, params.cwd ? decodeURIComponent(params.cwd) : undefined);
       } else if (params.cwd) {
         void this.openTerminalAt(decodeURIComponent(params.cwd));
       }

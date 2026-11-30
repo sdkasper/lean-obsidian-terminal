@@ -16,7 +16,7 @@ afterAll(() => {
   vi.unstubAllGlobals();
 });
 
-import { encodeProjectDir, readFirstUserPrompt } from "./claude-sessions";
+import { encodeProjectDir, readFirstUserPrompt, resumeTabOpts } from "./claude-sessions";
 
 // encodeProjectDir and the internal cleanPrompt/truncate functions are tested
 // via their public exports.
@@ -137,5 +137,36 @@ describe("readFirstUserPrompt", () => {
     } finally {
       await unlink(file);
     }
+  });
+});
+
+// ---------------------------------------------------------------------------
+// resumeTabOpts
+// ---------------------------------------------------------------------------
+
+describe("resumeTabOpts", () => {
+  const id = "123e4567-e89b-12d3-a456-426614174000";
+
+  it("starts in the requested cwd", () => {
+    expect(resumeTabOpts(id, "/home/user/project", "/vault")).toEqual({
+      name: "Claude 123e4567",
+      color: "",
+      cwd: "/home/user/project",
+      resumeCommand: `claude --resume ${id}`,
+    });
+  });
+
+  it("falls back to the vault root without a cwd", () => {
+    expect(resumeTabOpts(id, undefined, "/vault")?.cwd).toBe("/vault");
+    expect(resumeTabOpts(id, "   ", "/vault")?.cwd).toBe("/vault");
+  });
+
+  it("rejects a malformed session ID, so nothing but a UUID reaches the shell", () => {
+    expect(resumeTabOpts("123e4567; rm -rf ~", "/home/user", "/vault")).toBeNull();
+    expect(resumeTabOpts(`${id} && echo x`, undefined, "/vault")).toBeNull();
+  });
+
+  it("never puts the cwd into the command", () => {
+    expect(resumeTabOpts(id, "/tmp/$(touch x)", "/vault")?.resumeCommand).toBe(`claude --resume ${id}`);
   });
 });
