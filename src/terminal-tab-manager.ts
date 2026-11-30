@@ -1,4 +1,5 @@
 import { Notice, App, FileSystemAdapter, TFile } from "obsidian";
+import { sanitizeTitle, isDefaultName, defaultTabName, displayName, stripLeadingSymbols, hasStatusGlyph, renameBoxText, parseOsc7 } from "./tab-title";
 import type { AppWithDrag, ElectronWithWebUtils, ElectronWithClipboard, FileWithPath } from "./obsidian-internals";
 import { Terminal, type ILink } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -83,6 +84,14 @@ export interface TerminalSession {
   color: string;
   /** Working directory the shell was spawned in. */
   cwd: string;
+  /** Folder the shell last reported (OSC 7). In memory only; restore uses `cwd`. */
+  liveCwd?: string;
+  /** Latest terminal title (OSC 0/2), sanitized. In memory only. */
+  title?: string;
+  /** Name the user gave while Claude Code (or another program with a status glyph) ran; dropped when it exits. In memory only. */
+  sessionName?: string;
+  /** True once the user renamed the tab; then `name` beats the title. */
+  userNamed: boolean;
   /** Command to re-run on restore (e.g. "claude --resume <uuid>"). */
   resumeCommand?: string;
   /** Disposables for parser/event handlers — cleaned up on close. */
@@ -112,6 +121,7 @@ export interface CreateTabOpts {
   bufferSerial?: string;
   resumeCommand?: string;
   pinned?: boolean;
+  userNamed?: boolean;
 }
 
 /** Play a notification sound via the Web Audio API. */
@@ -450,6 +460,7 @@ export class TerminalTabManager {
       bufferSerial: this.settings.persistBuffer ? session.serializeAddon.serialize() : undefined,
       resumeCommand: session.resumeCommand,
       pinned: session.pinned || undefined,
+      userNamed: session.userNamed,
     };
   }
 
@@ -1058,7 +1069,7 @@ export class TerminalTabManager {
   createTab(opts?: CreateTabOpts): TerminalSession {
     this.sessionCounter++;
     const id = `terminal-${this.sessionCounter}`;
-    const name = opts?.name ?? `Terminal ${this.sessionCounter}`;
+    const name = opts?.name ?? defaultTabName(this.sessionCounter);
     const cwdPlan = planTabCwd(opts?.cwd, this.cwd, (p) => requireNode("fs").statSync(p).isDirectory());
     const sessionCwd = cwdPlan.spawn;
     if (cwdPlan.fellBack) {
@@ -1116,6 +1127,7 @@ export class TerminalTabManager {
       containerEl,
       color: opts?.color ?? "",
       cwd: cwdPlan.stored,
+      userNamed: opts?.userNamed ?? (opts?.name !== undefined && !isDefaultName(opts.name)),
       resumeCommand: opts?.resumeCommand,
       parserDisposables: [],
       mode2031: false,
@@ -1132,6 +1144,29 @@ export class TerminalTabManager {
     // Write-only: read queries get no reply (see osc52-clipboard.ts).
     session.parserDisposables.push(
       registerOsc52(terminal.parser, (text) => navigator.clipboard.writeText(text))
+    );
+
+    // Terminal title (OSC 0/2): update only this tab's label in place. A full
+    // renderTabBar per change would thrash when Claude animates its title.
+    session.parserDisposables.push(
+      terminal.onTitleChange((t) => {
+        session.title = sanitizeTitle(t);
+        // The program that set a status glyph has exited: its session name no longer applies.
+        if (session.sessionName && !hasStatusGlyph(session.title)) session.sessionName = undefined;
+        this.updateTabLabel(session);
+      })
+    );
+
+    // Current folder (OSC 7): the tab's folder label follows the shell's `cd`.
+    session.parserDisposables.push(
+      terminal.parser.registerOscHandler(7, (data) => {
+        const dir = parseOsc7(data);
+        if (dir && dir !== session.liveCwd) {
+          session.liveCwd = dir;
+          this.updateTabLabel(session);
+        }
+        return false;
+      })
     );
 
     terminal.onSelectionChange(() => {
@@ -1324,7 +1359,43 @@ export class TerminalTabManager {
 
     const status = exitCode === 0 ? "done" : `exit ${exitCode}`;
     playNotificationSound(this.settings.notificationSound, this.settings.notificationVolume);
-    new Notice(`${session.name}: ${status}`);
+    // The notice uses the name without the live status glyph.
+    const shownName = this.tabDisplayName(session);
+    const label = stripLeadingSymbols(shownName) || shownName;
+    new Notice(`${label}: ${status}`);
+  }
+
+  private tabDisplayName(session: TerminalSession): string {
+    return displayName(session, this.settings.useTerminalTitleForTabs);
+  }
+
+  /** Re-check every label's fade, e.g. after the view is resized or shown again. */
+  refreshTabOverflow(): void {
+    this.tabBarEl.querySelectorAll<HTMLElement>(".terminal-tab-label").forEach((l) => this.markOverflow(l));
+  }
+
+  /** Toggle the fade-out class when a label's text is wider than its box. */
+  private markOverflow(label: HTMLElement): void {
+    label.classList.toggle("is-overflowing", label.scrollWidth > label.clientWidth);
+  }
+
+  /** Update one tab's label text and hover title without rebuilding the bar. */
+  private updateTabLabel(session: TerminalSession): void {
+    const tab = this.tabBarEl.querySelector<HTMLElement>(`.terminal-tab[data-session-id="${session.id}"]`);
+    if (!tab) return;
+    const label = tab.querySelector<HTMLElement>(".terminal-tab-label");
+    const text = this.tabDisplayName(session);
+    if (tab.getAttr("aria-label") === text && (!label || label.textContent === text)) return;
+    tab.setAttr("aria-label", text);
+    if (label) {
+      label.setText(text);
+      this.markOverflow(label);
+    }
+  }
+
+  /** Re-render tab names after the "Name tabs by title or folder" setting changes. */
+  updateTabTitles(): void {
+    this.renderTabBar();
   }
 
   private renameTab(id: string, labelEl: HTMLElement): void {
@@ -1337,17 +1408,41 @@ export class TerminalTabManager {
       cls: "terminal-tab-rename-input",
       attr: { type: "text" },
     });
-    input.value = session.name;
+    // While Claude Code (or another program with a status glyph) runs, a rename
+    // names that session only; otherwise it names the tab. The box starts from
+    // the bare name: no " · Folder" suffix and no status glyph.
+    const titles = this.settings.useTerminalTitleForTabs;
+    const { text: shown, inSession } = renameBoxText(session, titles);
+    let cancelled = false;
+    input.value = shown;
 
     labelEl.replaceWith(input);
     input.focus();
     input.select();
 
     const commit = () => {
-      const newName = input.value.trim() || session.name;
-      session.name = newName;
+      if (!cancelled) {
+        const text = input.value.trim();
+        // Empty text resets to the automatic name, but only when titles are on;
+        // with the setting off, empty keeps the name as before.
+        const reset = !text && titles;
+        if (inSession) {
+          // Empty goes back to the session's own title. If the session ended while
+          // the box was open, the name is dropped: there is no session left to name.
+          if (titles && hasStatusGlyph(session.title) && text !== shown) session.sessionName = text || undefined;
+        } else if (text !== shown && (text || reset)) {
+          if (text) {
+            session.name = text;
+            session.userNamed = true;
+          } else {
+            session.userNamed = false;
+            // Drop the old custom name so the fallback is "Terminal N" again.
+            session.name = defaultTabName(session.id.replace("terminal-", ""));
+          }
+          this.requestSaveLayout?.();
+        }
+      }
       this.renderTabBar();
-      this.requestSaveLayout?.();
     };
 
     input.addEventListener("blur", commit);
@@ -1356,7 +1451,7 @@ export class TerminalTabManager {
         e.preventDefault();
         input.blur();
       } else if (e.key === "Escape") {
-        input.value = session.name;
+        cancelled = true;
         input.blur();
       }
     });
@@ -1476,6 +1571,12 @@ export class TerminalTabManager {
       if (session.pinned) classes.push("terminal-tab--pinned");
       if (session.color) classes.push("terminal-tab--colored");
       const tab = this.tabBarEl.createDiv({ cls: classes.join(" ") });
+      tab.dataset.sessionId = session.id;
+      const shownName = this.tabDisplayName(session);
+      // aria-label gives Obsidian's own tooltip (the native title attribute showed nothing)
+      tab.setAttr("aria-label", shownName);
+      const tipSide = { top: "bottom", left: "right", right: "left" } as const;
+      tab.setAttr("data-tooltip-position", tipSide[this.settings.tabBarPosition] ?? "bottom");
 
       // Tab color drives two CSS variables. All visual rules (border + tinted
       // fill across idle/hover/active states) live in styles.css so we don't
@@ -1486,7 +1587,7 @@ export class TerminalTabManager {
         tab.style.setProperty("--tab-color-intensity", String(def?.tintStrength ?? DEFAULT_TINT_STRENGTH));
       }
 
-      const label = tab.createSpan({ cls: "terminal-tab-label", text: session.name });
+      const label = tab.createSpan({ cls: "terminal-tab-label", text: shownName });
       tab.addEventListener("click", () => this.switchTab(session.id));
       tab.addEventListener("contextmenu", (e) => {
         e.preventDefault();
@@ -1551,5 +1652,8 @@ export class TerminalTabManager {
 
     const addBtn = this.tabBarEl.createDiv({ cls: "terminal-new-tab", text: "+" });
     addBtn.addEventListener("click", () => this.createTab());
+
+    // Measure after the whole bar is built, so layout is read once.
+    this.tabBarEl.querySelectorAll<HTMLElement>(".terminal-tab-label").forEach((l) => this.markOverflow(l));
   }
 }

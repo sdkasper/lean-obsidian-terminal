@@ -119,6 +119,7 @@ async function restoreRecent(plugin: TerminalPlugin, session: RecentSession): Pr
     cwd: session.cwd,
     bufferSerial: session.bufferSerial,
     resumeCommand: session.resumeCommand,
+    userNamed: session.userNamed,
   };
   await openTabOrView(plugin, opts);
 }
@@ -130,6 +131,7 @@ async function restoreClaude(plugin: TerminalPlugin, entry: ClaudeSessionEntry):
     color: "",
     cwd: entry.cwd || getVaultBasePath(plugin),
     resumeCommand: `claude --resume ${entry.sessionId}`,
+    userNamed: false, // the fallback name; let the tab take Claude's title
   };
   await openTabOrView(plugin, opts);
 }

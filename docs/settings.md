@@ -22,6 +22,7 @@
 | Registry note path | claude-sessions.md | Vault-relative path to the auto-maintained Claude sessions registry |
 | Registry sessions to keep | 25 | Max Claude sessions listed in the registry note and picker |
 | Copy on select | Off | Automatically copy selected text to the clipboard |
+| Name tabs by title or folder | On | A tab shows the title a program such as Claude Code sets, otherwise the folder it opened in. Renaming while Claude Code runs names that session only (its status glyph stays in front); the name is dropped when Claude Code exits. Renaming at a plain prompt names the tab and is kept. Rename to an empty name to go back. Long names fade out; to change the width, set `--lean-terminal-tab-label-max-width` (default `16ch`) in a CSS snippet. Off: tabs are numbered |
 | Search shortcut | Ctrl+Alt+F | Keyboard shortcut to open the in-terminal search bar |
 | Wiki-link autocomplete | Off | Type `[[` in the terminal to open a searchable vault note picker |
 | Wiki-link insertion format | Wiki-link | How an accepted note is inserted: `[[Note]]`, vault-relative path, or absolute path |

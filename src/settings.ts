@@ -39,6 +39,10 @@ export type NotificationSound = "beep" | "chime" | "ping" | "pop";
  */
 export type WikiLinkInsertMode = "wikilink" | "vault-path" | "absolute-path";
 
+const TAB_TITLE_DESC =
+  "A tab shows the title a program such as Claude Code sets, otherwise the folder it opened in. " +
+  "A tab you rename keeps your name; rename to an empty name to go back. Off: tabs are numbered.";
+
 export type CursorStyle = "block" | "bar" | "underline";
 
 export interface TerminalPluginSettings {
@@ -56,6 +60,7 @@ export interface TerminalPluginSettings {
   cursorBlink: boolean;
   cursorStyle: CursorStyle;
   copyOnSelect: boolean;
+  useTerminalTitleForTabs: boolean;
   scrollback: number;
   ribbonIcon: string;
   defaultLocation: "bottom" | "right" | "tab" | "split-right";
@@ -102,6 +107,7 @@ export const DEFAULT_SETTINGS: TerminalPluginSettings = {
   cursorBlink: true,
   cursorStyle: "block",
   copyOnSelect: false,
+  useTerminalTitleForTabs: true,
   scrollback: 5000,
   ribbonIcon: "terminal",
   defaultLocation: "bottom",
@@ -283,6 +289,11 @@ export class TerminalSettingTab extends PluginSettingTab {
             name: "Copy on select",
             desc: "Automatically copy selected text to the clipboard",
             control: { type: "toggle", key: "copyOnSelect" },
+          },
+          {
+            name: "Name tabs by title or folder",
+            desc: TAB_TITLE_DESC,
+            control: { type: "toggle", key: "useTerminalTitleForTabs" },
           },
           {
             name: "Scrollback lines",
@@ -591,6 +602,9 @@ export class TerminalSettingTab extends PluginSettingTab {
     switch (key) {
       case "copyOnSelect":
         this.plugin.updateCopyOnSelect();
+        break;
+      case "useTerminalTitleForTabs":
+        this.plugin.updateTabTitles();
         break;
       case "lineHeight":
         this.plugin.updateLineHeight();
@@ -902,6 +916,17 @@ export class TerminalSettingTab extends PluginSettingTab {
           this.plugin.settings.copyOnSelect = value;
           await this.plugin.saveSettings();
           this.plugin.updateCopyOnSelect();
+        })
+      );
+
+    new Setting(containerEl)
+      .setName("Name tabs by title or folder")
+      .setDesc(TAB_TITLE_DESC)
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.useTerminalTitleForTabs).onChange(async (value) => {
+          this.plugin.settings.useTerminalTitleForTabs = value;
+          await this.plugin.saveSettings();
+          this.plugin.updateTabTitles();
         })
       );
 
