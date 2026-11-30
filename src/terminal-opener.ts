@@ -1,7 +1,26 @@
+import type { Workspace, WorkspaceLeaf } from "obsidian";
 import type TerminalPlugin from "./main";
+import type { TerminalPluginSettings } from "./settings";
 import type { CreateTabOpts } from "./terminal-tab-manager";
 import type { TerminalView } from "./terminal-view";
 import { VIEW_TYPE_TERMINAL } from "./constants";
+
+/**
+ * The leaf a new terminal view opens in, per the "Default location" setting.
+ * Shared by every path that opens a fresh view (toggle, open-at-folder, URI
+ * resume, recent-session picker) so they all honour the same four values.
+ */
+export function leafForLocation(
+  workspace: Pick<Workspace, "getRightLeaf" | "getLeaf">,
+  location: TerminalPluginSettings["defaultLocation"]
+): WorkspaceLeaf | null {
+  switch (location) {
+    case "right":       return workspace.getRightLeaf(false);
+    case "tab":         return workspace.getLeaf("tab");
+    case "split-right": return workspace.getLeaf("split", "vertical");
+    default:            return workspace.getLeaf("split", "horizontal"); // "bottom"
+  }
+}
 
 /**
  * Open a tab in the existing terminal view, or open a fresh view and replace
@@ -22,10 +41,7 @@ export async function openTabOrView(plugin: TerminalPlugin, opts: CreateTabOpts)
     }
   }
 
-  const leaf =
-    plugin.settings.defaultLocation === "right"
-      ? plugin.app.workspace.getRightLeaf(false)
-      : plugin.app.workspace.getLeaf("split", "horizontal");
+  const leaf = leafForLocation(plugin.app.workspace, plugin.settings.defaultLocation);
   if (!leaf) return;
 
   await leaf.setViewState({ type: VIEW_TYPE_TERMINAL, active: true });
