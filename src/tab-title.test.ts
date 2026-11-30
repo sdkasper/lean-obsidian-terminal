@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { sanitizeTitle, isDefaultName, folderLabel, displayName, stripLeadingSymbols, leadingGlyph, parseOsc7 } from "./tab-title";
+import { sanitizeTitle, isDefaultName, defaultTabName, hasStatusGlyph, renameBoxText, folderLabel, displayName, stripLeadingSymbols, leadingGlyph, parseOsc7 } from "./tab-title";
 
 describe("sanitizeTitle", () => {
   it("removes control characters and escape bytes", () => {
@@ -161,5 +161,38 @@ describe("displayName with liveCwd", () => {
     expect(displayName(s, true)).toBe("Topic \u00b7 Tech");
     expect(displayName({ ...s, title: undefined }, true)).toBe("Tech");
     expect(displayName({ ...s, liveCwd: undefined }, true)).toBe("Topic \u00b7 v");
+  });
+});
+
+describe("defaultTabName and hasStatusGlyph", () => {
+  it("names tab n and is recognised by isDefaultName", () => {
+    expect(defaultTabName(3)).toBe("Terminal 3");
+    expect(defaultTabName("4")).toBe("Terminal 4");
+    expect(isDefaultName(defaultTabName(5))).toBe(true);
+  });
+  it("is true only for a leading status glyph", () => {
+    expect(hasStatusGlyph("⠐ Topic")).toBe(true);
+    expect(hasStatusGlyph("Topic")).toBe(false);
+    expect(hasStatusGlyph("➜ prompt")).toBe(false);
+    expect(hasStatusGlyph(undefined)).toBe(false);
+  });
+});
+
+describe("renameBoxText", () => {
+  const base = { name: "Terminal 2", userNamed: false, cwd: "/x/Tech" };
+  it("a running session starts from its session name, else the bare title", () => {
+    expect(renameBoxText({ ...base, title: "⠐ Topic", sessionName: "sess" }, true)).toEqual({ text: "sess", inSession: true });
+    expect(renameBoxText({ ...base, title: "⠐ Topic" }, true)).toEqual({ text: "Topic", inSession: true });
+  });
+  it("a renamed tab at a plain prompt starts from its own name", () => {
+    expect(renameBoxText({ ...base, name: "mine", userNamed: true, title: "Tech" }, true)).toEqual({ text: "mine", inSession: false });
+  });
+  it("an unnamed tab starts from the bare title or the folder, without the suffix", () => {
+    expect(renameBoxText({ ...base, title: "Topic" }, true)).toEqual({ text: "Topic", inSession: false });
+    expect(renameBoxText(base, true)).toEqual({ text: "Tech", inSession: false });
+  });
+  it("with titles off it starts from the shown name", () => {
+    expect(renameBoxText({ ...base, title: "Topic" }, false)).toEqual({ text: "Terminal 2", inSession: false });
+    expect(renameBoxText({ ...base, title: "⠐ Topic" }, false).inSession).toBe(false);
   });
 });

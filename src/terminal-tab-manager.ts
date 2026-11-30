@@ -1,5 +1,5 @@
 import { Notice, App, FileSystemAdapter, TFile } from "obsidian";
-import { sanitizeTitle, isDefaultName, displayName, stripLeadingSymbols, folderLabel, leadingGlyph, parseOsc7 } from "./tab-title";
+import { sanitizeTitle, isDefaultName, defaultTabName, displayName, stripLeadingSymbols, hasStatusGlyph, renameBoxText, parseOsc7 } from "./tab-title";
 import type { AppWithDrag, ElectronWithWebUtils, ElectronWithClipboard, FileWithPath } from "./obsidian-internals";
 import { Terminal, type ILink } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -1069,7 +1069,7 @@ export class TerminalTabManager {
   createTab(opts?: CreateTabOpts): TerminalSession {
     this.sessionCounter++;
     const id = `terminal-${this.sessionCounter}`;
-    const name = opts?.name ?? `Terminal ${this.sessionCounter}`;
+    const name = opts?.name ?? defaultTabName(this.sessionCounter);
     const cwdPlan = planTabCwd(opts?.cwd, this.cwd, (p) => requireNode("fs").statSync(p).isDirectory());
     const sessionCwd = cwdPlan.spawn;
     if (cwdPlan.fellBack) {
@@ -1152,7 +1152,7 @@ export class TerminalTabManager {
       terminal.onTitleChange((t) => {
         session.title = sanitizeTitle(t);
         // The program that set a status glyph has exited: its session name no longer applies.
-        if (session.sessionName && !leadingGlyph(session.title)) session.sessionName = undefined;
+        if (session.sessionName && !hasStatusGlyph(session.title)) session.sessionName = undefined;
         this.updateTabLabel(session);
       })
     );
@@ -1385,6 +1385,7 @@ export class TerminalTabManager {
     if (!tab) return;
     const label = tab.querySelector<HTMLElement>(".terminal-tab-label");
     const text = this.tabDisplayName(session);
+    if (tab.getAttr("aria-label") === text && (!label || label.textContent === text)) return;
     tab.setAttr("aria-label", text);
     if (label) {
       label.setText(text);
@@ -1411,15 +1412,7 @@ export class TerminalTabManager {
     // names that session only; otherwise it names the tab. The box starts from
     // the bare name: no " · Folder" suffix and no status glyph.
     const titles = this.settings.useTerminalTitleForTabs;
-    const inSession = titles && !!leadingGlyph(session.title ?? "");
-    const bareTitle = stripLeadingSymbols(session.title ?? "") || folderLabel(session.liveCwd ?? session.cwd) || session.name;
-    const shown = inSession
-      ? session.sessionName ?? bareTitle
-      : session.userNamed
-        ? session.name
-        : titles && session.title
-          ? bareTitle
-          : this.tabDisplayName(session);
+    const { text: shown, inSession } = renameBoxText(session, titles);
     let cancelled = false;
     input.value = shown;
 
@@ -1428,25 +1421,26 @@ export class TerminalTabManager {
     input.select();
 
     const commit = () => {
-      const text = input.value.trim();
-      // Empty text resets to the automatic name, but only when titles are on;
-      // with the setting off, empty keeps the name as before.
-      const reset = !text && this.settings.useTerminalTitleForTabs;
-      if (!cancelled && inSession) {
-        // Empty goes back to the session's own title. If the session ended while
-        // the box was open, the name is dropped: there is no session left to name.
-        const stillInSession = titles && !!leadingGlyph(session.title ?? "");
-        if (stillInSession && text !== shown) session.sessionName = text || undefined;
-      } else if (!cancelled && text !== shown && (text || reset)) {
-        if (text) {
-          session.name = text;
-          session.userNamed = true;
-        } else {
-          session.userNamed = false;
-          // Drop the old custom name so the fallback is "Terminal N" again.
-          session.name = `Terminal ${session.id.replace("terminal-", "")}`;
+      if (!cancelled) {
+        const text = input.value.trim();
+        // Empty text resets to the automatic name, but only when titles are on;
+        // with the setting off, empty keeps the name as before.
+        const reset = !text && titles;
+        if (inSession) {
+          // Empty goes back to the session's own title. If the session ended while
+          // the box was open, the name is dropped: there is no session left to name.
+          if (titles && hasStatusGlyph(session.title) && text !== shown) session.sessionName = text || undefined;
+        } else if (text !== shown && (text || reset)) {
+          if (text) {
+            session.name = text;
+            session.userNamed = true;
+          } else {
+            session.userNamed = false;
+            // Drop the old custom name so the fallback is "Terminal N" again.
+            session.name = defaultTabName(session.id.replace("terminal-", ""));
+          }
+          this.requestSaveLayout?.();
         }
-        this.requestSaveLayout?.();
       }
       this.renderTabBar();
     };
