@@ -5,6 +5,8 @@ import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { SearchAddon } from "@xterm/addon-search";
+import { WebglAddon } from "@xterm/addon-webgl";
+import { isWebgl2Supported, loadGpuRenderer } from "./gpu-renderer";
 import { registerOsc52 } from "./osc52-clipboard";
 import { restoreSeparator } from "./restore-separator";
 import type { IDisposable } from "@xterm/xterm";
@@ -603,6 +605,9 @@ export class TerminalTabManager {
     terminal.loadAddon(serializeAddon);
     terminal.loadAddon(searchAddon);
     terminal.open(containerEl);
+    if (this.settings.gpuAcceleration && isWebgl2Supported(containerEl.ownerDocument)) {
+      loadGpuRenderer(terminal, () => new WebglAddon());
+    }
 
     terminal.registerLinkProvider({
       provideLinks: (lineNumber: number, callback: (links: ILink[] | undefined) => void) => {
