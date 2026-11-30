@@ -11,7 +11,7 @@
 export const UNLOAD_STATE_FILE = "unload-state.json";
 
 export interface UnloadFs {
-  writeFileSync(path: string, data: string): void;
+  writeFileSync(path: string, data: string, options: { flag: "wx" }): void;
   renameSync(from: string, to: string): void;
   readFileSync(path: string, encoding: "utf-8"): string;
   existsSync(path: string): boolean;
@@ -36,7 +36,10 @@ export function writeUnloadState(fs: UnloadFs, target: string, states: unknown[]
     return;
   }
   const tmp = target + ".tmp";
-  fs.writeFileSync(tmp, JSON.stringify(keep));
+  // Remove what is there (rmSync removes a link, not its target), then create exclusively: a file or
+  // link planted in between makes the write fail (EEXIST) instead of being followed.
+  fs.rmSync(tmp, { force: true });
+  fs.writeFileSync(tmp, JSON.stringify(keep), { flag: "wx" });
   fs.renameSync(tmp, target);
 }
 

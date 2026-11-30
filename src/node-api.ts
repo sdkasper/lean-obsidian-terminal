@@ -36,7 +36,7 @@ export interface FsApi {
   copyFileSync(src: string, dest: string): void;
   readdirSync(path: string): string[];
   readFileSync(path: string, encoding: "utf-8"): string;
-  writeFileSync(path: string, data: string | Uint8Array, encoding?: "utf-8"): void;
+  writeFileSync(path: string, data: string | Uint8Array, options?: "utf-8" | { encoding?: "utf-8"; flag?: string }): void;
   rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
   renameSync(oldPath: string, newPath: string): void;
   unlinkSync(path: string): void;
