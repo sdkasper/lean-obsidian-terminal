@@ -36,7 +36,7 @@ export interface FsApi {
   copyFileSync(src: string, dest: string): void;
   readdirSync(path: string): string[];
   readFileSync(path: string, encoding: "utf-8"): string;
-  writeFileSync(path: string, data: string | Uint8Array, encoding?: "utf-8"): void;
+  writeFileSync(path: string, data: string | Uint8Array, options?: "utf-8" | { encoding?: "utf-8"; flag?: string }): void;
   rmSync(path: string, options?: { recursive?: boolean; force?: boolean }): void;
   renameSync(oldPath: string, newPath: string): void;
   unlinkSync(path: string): void;
@@ -51,11 +51,24 @@ export interface PathApi {
   sep: string;
 }
 
+export interface ExecFileOptions {
+  encoding?: "utf8";
+  timeout?: number;
+  windowsHide?: boolean;
+  env?: Record<string, string | undefined>;
+}
+
 export interface ChildProcessApi {
+  execFile(
+    file: string,
+    args: string[],
+    options: ExecFileOptions,
+    callback: (error: Error | null, stdout: string) => void
+  ): void;
   execFileSync(
     file: string,
     args: string[],
-    options: { encoding: "utf8"; timeout?: number; windowsHide?: boolean }
+    options: { encoding: "utf8"; timeout?: number; windowsHide?: boolean; env?: Record<string, string | undefined> }
   ): string;
   execFileSync(
     file: string,
@@ -73,6 +86,10 @@ export interface CryptoApi {
   createHash(algorithm: string): CryptoHash;
 }
 
+export interface OsApi {
+  homedir(): string;
+}
+
 export interface ReadlineInterface {
   on(event: "line", listener: (line: string) => void): this;
   on(event: "close" | "error", listener: () => void): this;
@@ -87,6 +104,7 @@ export interface ProcessApi {
   arch: string;
   env: Record<string, string | undefined>;
   cwd(): string;
+  kill(pid: number, signal?: number | string): boolean;
 }
 
 interface NodeModuleMap {
@@ -95,6 +113,7 @@ interface NodeModuleMap {
   child_process: ChildProcessApi;
   crypto: CryptoApi;
   readline: ReadlineApi;
+  os: OsApi;
 }
 
 /** Load a Node built-in through Electron's require, typed by NodeModuleMap. */

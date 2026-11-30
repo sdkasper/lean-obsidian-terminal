@@ -15,6 +15,11 @@ import {
   shellHonorsBracketedPaste, stripEscapes, tabsToSpaces, hasControlChars,
 } from "./path-links";
 import { planTabCwd } from "./tab-cwd";
+import {
+  ResumeTracker, parseClaudeRecord, parsePsTable, findTabClaude, parseSessionFile,
+  guardDecision, makeThrottle, ResumeClaims, resumeSupported, type GuardDecision, type ClaudeRecord, type GuardProbe,
+} from "./claude-resume";
+import { encodeProjectDir } from "./claude-sessions";
 import { PasteConfirmModal } from "./paste-confirm-modal";
 import { requireNode, nodeProcess } from "./node-api";
 import { isObsidianDark } from "./themes";
@@ -24,7 +29,10 @@ import { ThemeRegistry } from "./theme-registry";
 import type { TerminalPluginSettings, NotificationSound } from "./settings";
 import { resolveShellPath } from "./settings";
 import type { BinaryManager } from "./binary-manager";
-import type { SavedTab } from "./session-state";
+import {
+  NO_RESUME, normalizeResumeCommand, resumeCommandFor, resumeFieldsOf, sessionIdFromResume,
+  type ResumeFields, type SavedTab,
+} from "./session-state";
 import { WikiLinkAutocomplete, type AutocompleteEntry } from "./wikilink-autocomplete";
 import type { KeyHandlerRegistry } from "./key-handler-registry";
 import { normalizeContrastRatio } from "./contrast-ratio";
@@ -72,7 +80,7 @@ function matchesShortcut(e: KeyboardEvent, shortcut: string): boolean {
   );
 }
 
-export interface TerminalSession {
+export interface TerminalSession extends ResumeFields {
   id: string;
   name: string;
   terminal: Terminal;
@@ -83,8 +91,8 @@ export interface TerminalSession {
   color: string;
   /** Working directory the shell was spawned in. */
   cwd: string;
-  /** Command to re-run on restore (e.g. "claude --resume <uuid>"). */
-  resumeCommand?: string;
+  /** Decides when the three resume fields are cleared. */
+  claude: ResumeTracker;
   /** Disposables for parser/event handlers — cleaned up on close. */
   parserDisposables: IDisposable[];
   /** Mode 2031 state for terminal color queries. */
@@ -105,12 +113,11 @@ export interface TerminalSession {
 }
 
 /** Options for restoring a tab from persisted state (via setState). */
-export interface CreateTabOpts {
+export interface CreateTabOpts extends ResumeFields {
   name?: string;
   color?: string;
   cwd?: string;
   bufferSerial?: string;
-  resumeCommand?: string;
   pinned?: boolean;
 }
 
@@ -330,6 +337,9 @@ type PathTarget =
 /** Cache stat results so hovering/redrawing lines does not re-hit the disk. */
 const fileExistsCache = new Map<string, boolean>();
 
+/** One claim list for every terminal view, so two tabs never resume the same Claude session. */
+const sharedResumeClaims = new ResumeClaims<TerminalSession>();
+
 /** True if the absolute path exists and is a regular file (cached). */
 function isExistingFile(absPath: string): boolean {
   const cached = fileExistsCache.get(absPath);
@@ -400,6 +410,8 @@ export interface TabManagerOptions {
   onTabsEmpty?: () => void;
   requestSaveLayout?: () => void;
   onSessionClose?: (tab: SavedTab) => void;
+  /** Which tab runs each Claude session's resume; defaults to one list shared by every view. Tests pass their own. */
+  resumeClaims?: ResumeClaims<TerminalSession>;
 }
 
 export class TerminalTabManager {
@@ -419,11 +431,16 @@ export class TerminalTabManager {
   /** True while a clipboard paste is being fed to the terminal (bypasses autocomplete). */
   private pasting = false;
   private onSessionClose?: (tab: SavedTab) => void;
+  private readonly resumeClaims: ResumeClaims<TerminalSession>;
   /** Set true by any terminal write/resize; consumed by the view's periodic save timer. */
   private outputDirty = false;
   private sessionCounter = 0;
   private dragSrcId: string | null = null;
   private readonly app: App;
+  /** Claude session discovery: one `ps` per tick shared by all tabs of this manager. */
+  private claudePollTimer: number | null = null;
+  private claudePollBusy = false;
+  private readonly claudePollThrottle = makeThrottle(2000, () => Date.now());
 
   constructor(opts: TabManagerOptions) {
     this.app = opts.app;
@@ -439,6 +456,7 @@ export class TerminalTabManager {
     this.onTabsEmpty = opts.onTabsEmpty;
     this.requestSaveLayout = opts.requestSaveLayout;
     this.onSessionClose = opts.onSessionClose;
+    this.resumeClaims = opts.resumeClaims ?? sharedResumeClaims;
   }
 
   /** Capture a session's current state as a SavedTab (used on close for recents). */
@@ -448,7 +466,7 @@ export class TerminalTabManager {
       color: session.color,
       cwd: session.cwd,
       bufferSerial: this.settings.persistBuffer ? session.serializeAddon.serialize() : undefined,
-      resumeCommand: session.resumeCommand,
+      ...(session.resumeCommand ? resumeFieldsOf(session) : NO_RESUME),
       pinned: session.pinned || undefined,
     };
   }
@@ -463,19 +481,115 @@ export class TerminalTabManager {
     return was;
   }
 
+  /** Resume-on-restore is on and supported (macOS/Linux: it reads ~/.claude and runs `ps`). */
+  private resumeFeatureOn(): boolean {
+    return resumeSupported(this.settings, nodeProcess.platform);
+  }
+
+  /** Drop the stored resume fields (the session ended, failed to resume, or runs elsewhere). */
+  private clearResume(session: TerminalSession): void {
+    this.resumeClaims.release(session);
+    if (!session.resumeCommand && session.resumeCwd === undefined && session.resumePid === undefined) return;
+    Object.assign(session, NO_RESUME);
+    this.requestSaveLayout?.();
+  }
+
+  private claudeHome(): string {
+    return requireNode("path").join(requireNode("os").homedir(), ".claude");
+  }
+
+  private readSessionFiles(): { pid: number; sessionId: string; procStart: string }[] | null {
+    const fs = requireNode("fs");
+    const path = requireNode("path");
+    const dir = path.join(this.claudeHome(), "sessions");
+    let names: string[];
+    try { names = fs.readdirSync(dir); } catch { return null; }
+    const out: { pid: number; sessionId: string; procStart: string }[] = [];
+    for (const name of names) {
+      if (!/^\d+\.json$/.test(name)) continue;
+      try {
+        const f = parseSessionFile(fs.readFileSync(path.join(dir, name), "utf-8"));
+        if (f) out.push(f);
+      } catch { /* unreadable file: skip */ }
+    }
+    return out;
+  }
+
+  private guardProbe(): GuardProbe {
+    return {
+      alive: (pid) => {
+        try {
+          return nodeProcess.kill(pid, 0);
+        } catch (err) {
+          return !!err && typeof err === "object" && "code" in err && err.code === "EPERM";
+        }
+      },
+      lstart: (pid) => {
+        try {
+          const out = requireNode("child_process").execFileSync(
+            "ps", ["-o", "lstart=", "-p", String(pid)],
+            { encoding: "utf8", timeout: 2000, windowsHide: true, env: { ...nodeProcess.env, TZ: "UTC", LC_ALL: "C" } }
+          ).trim();
+          return out || null;
+        } catch {
+          return null;
+        }
+      },
+    };
+  }
+
+  /** False when another live tab of this plugin is already resuming the same session. */
+  private claimResume(session: TerminalSession): boolean {
+    const command = session.resumeCommand;
+    if (!command) return false;
+    const id = sessionIdFromResume(command);
+    return this.resumeClaims.claim(id, session, (o) => o.resumeCommand === command && !o.claude.isTornDown);
+  }
+
+  /** Running-session guard for the tab's stored `claude --resume <id>`. */
+  private evaluateGuard(session: TerminalSession): GuardDecision {
+    const command = session.resumeCommand;
+    if (!command) return "skip";
+    try {
+      const files = this.readSessionFiles();
+      if (!files) return "go"; // no sessions folder: nothing to guard against
+      const id = sessionIdFromResume(command);
+      return guardDecision(id, session.resumePid, files, this.guardProbe());
+    } catch {
+      return "go";
+    }
+  }
+
   /**
    * Install an OSC 133 handler + fallback timer that writes `resumeCommand` to the
    * PTY once the shell is ready (signalled by OSC 133 A). Called from createTab
    * before pty.spawn so the handler catches the very first prompt.
+   *
+   * With resume-on-restore on, the command is kept after it runs (a second restart
+   * must still resume), and it first passes the running-session guard. Off: today's
+   * behaviour, the command is consumed.
    */
   private setupAutoResume(session: TerminalSession, terminal: Terminal): void {
-    let executed = false;
+    const feature = this.resumeFeatureOn();
+    // idle: not written yet; waiting: holding for the tab's own exiting Claude; done: written or skipped.
+    let phase: "idle" | "waiting" | "done" = "idle";
     let fallbackTimer: number | null = null;
+    let backstopTimer: number | null = null;
+    let waitTimer: number | null = null;
     let oscDisposable: { dispose: () => void } | null = null;
 
+    const clearTimer = (t: number | null): null => {
+      if (t) window.clearTimeout(t);
+      return null;
+    };
     const cleanup = (): void => {
-      if (fallbackTimer) { window.clearTimeout(fallbackTimer); fallbackTimer = null; }
+      fallbackTimer = clearTimer(fallbackTimer);
       if (oscDisposable) { oscDisposable.dispose(); oscDisposable = null; }
+    };
+    const dispose = (): void => {
+      cleanup();
+      waitTimer = clearTimer(waitTimer);
+      backstopTimer = clearTimer(backstopTimer);
     };
 
     let retries = 0;
@@ -486,17 +600,62 @@ export class TerminalTabManager {
       fallbackTimer = window.setTimeout(runCommand, 1000);
     };
 
+    const skip = (): void => {
+      phase = "done";
+      cleanup();
+      this.resumeClaims.release(session);
+      // The stored fields stay: when the other copy ends, the next restart resumes.
+      new Notice("Claude session still running elsewhere: not resumed.");
+    };
+
+    const write = (): void => {
+      phase = "done";
+      cleanup();
+      const command = session.resumeCommand;
+      if (!command) return;
+      if (!feature) session.resumeCommand = undefined;
+      session.pty.write(command + "\r");
+      if (feature) {
+        session.claude.onWrite();
+        // Shells without OSC 133 B (macOS /bin/bash 3.2, cmd) never report the command
+        // ending: after 30 s, a resume that left no trace is dropped.
+        backstopTimer = window.setTimeout(() => {
+          backstopTimer = null;
+          if (session.claude.onBackstop()) this.clearResume(session);
+        }, 30000);
+      }
+      this.requestSaveLayout?.();
+    };
+
+    // The tab's own Claude may still be exiting after its PTY was killed (plugin
+    // disable): poll without blocking, hold the write so nothing else can fire it.
+    const startWait = (): void => {
+      phase = "waiting";
+      cleanup();
+      const started = Date.now();
+      const tick = (): void => {
+        waitTimer = null;
+        if (!session.resumeCommand) { phase = "idle"; return; }
+        const d = this.evaluateGuard(session);
+        if (d === "go") { write(); return; }
+        if (d === "skip" || Date.now() - started >= 10000) { skip(); return; }
+        waitTimer = window.setTimeout(tick, 250);
+      };
+      waitTimer = window.setTimeout(tick, 250);
+    };
+
     const runCommand = (): void => {
-      if (executed || !session.resumeCommand) return;
+      if (phase !== "idle" || !session.resumeCommand) return;
       // No shell yet (spawn is deferred, or binaries missing / spawn failed): keep the
       // saved command and look again shortly, so a late shell still gets it.
       if (!session.pty.isRunning) { rearm(); return; }
-      executed = true;
-      cleanup();
-      const command = session.resumeCommand;
-      session.resumeCommand = undefined;
-      session.pty.write(command + "\r");
-      this.requestSaveLayout?.();
+      if (feature) {
+        if (!this.claimResume(session)) { skip(); return; }
+        const d = this.evaluateGuard(session);
+        if (d === "skip") { skip(); return; }
+        if (d === "wait") { startWait(); return; }
+      }
+      write();
     };
 
     // Primary trigger: shell emits OSC 133 A ("prompt start") when ready for input
@@ -508,9 +667,113 @@ export class TerminalTabManager {
     // Fallback for shells without OSC 133 support (e.g. cmd.exe): run after 2s
     fallbackTimer = window.setTimeout(runCommand, 2000);
 
-    // Ensure the timer and OSC handler are cancelled if the tab closes before
+    // Ensure the timers and OSC handler are cancelled if the tab closes before
     // the command fires (prevents writes to a dead PTY and handler leaks).
-    session.parserDisposables.push({ dispose: cleanup });
+    session.parserDisposables.push({ dispose });
+  }
+
+  // --- Claude session discovery (resume-on-restore) ------------------------
+
+  private startClaudePoller(): void {
+    if (this.claudePollTimer !== null) return;
+    this.claudePollTimer = window.setInterval(() => void this.pollClaude(), 5000);
+  }
+
+  private stopClaudePoller(): void {
+    if (this.claudePollTimer !== null) window.clearInterval(this.claudePollTimer);
+    this.claudePollTimer = null;
+  }
+
+  private readPsTable(): Promise<Map<number, number[]> | null> {
+    return new Promise((resolve) => {
+      try {
+        requireNode("child_process").execFile(
+          "ps", ["-axo", "pid=,ppid="],
+          { encoding: "utf8", timeout: 3000, windowsHide: true },
+          (err, stdout) => resolve(err ? null : parsePsTable(stdout))
+        );
+      } catch {
+        resolve(null);
+      }
+    });
+  }
+
+  private readClaudeRecord(pid: number): ClaudeRecord | null {
+    try {
+      const path = requireNode("path");
+      return parseClaudeRecord(
+        requireNode("fs").readFileSync(path.join(this.claudeHome(), "sessions", `${pid}.json`), "utf-8")
+      );
+    } catch {
+      return null;
+    }
+  }
+
+  /** The record is usable only if its folder exists and its transcript is on disk. */
+  private recordIsResumable(rec: ClaudeRecord): boolean {
+    try {
+      const fs = requireNode("fs");
+      const path = requireNode("path");
+      if (!fs.statSync(rec.cwd).isDirectory()) return false;
+      return fs.statSync(
+        path.join(this.claudeHome(), "projects", encodeProjectDir(rec.cwd), `${rec.sessionId}.jsonl`)
+      ).isFile();
+    } catch {
+      return false;
+    }
+  }
+
+  private async pollClaude(): Promise<void> {
+    if (this.claudePollBusy) return;
+    if (this.sessions.length === 0) { this.stopClaudePoller(); return; }
+    this.claudePollBusy = true;
+    try {
+      const table = await this.readPsTable();
+      if (!table) return;
+      for (const session of [...this.sessions]) this.applyClaudeRecord(session, table);
+    } finally {
+      this.claudePollBusy = false;
+    }
+  }
+
+  private applyClaudeRecord(session: TerminalSession, table: Map<number, number[]>): void {
+    const shellPid = session.pty.pid;
+    if (shellPid === null) return;
+    const rec = findTabClaude(shellPid, table, (pid) => this.readClaudeRecord(pid));
+    if (!rec) {
+      // An unreadable or half-written file is not "gone": the process must also be absent.
+      const stillThere = session.resumePid !== undefined &&
+        (session.resumePid === shellPid || (table.get(shellPid) ?? []).includes(session.resumePid));
+      if (!stillThere && session.claude.onRecordGone()) this.clearResume(session);
+      return;
+    }
+    if (!this.recordIsResumable(rec)) return;
+    session.claude.onRecord();
+    const command = resumeCommandFor(rec.sessionId);
+    // The claimed session's live process is visible to the running-session guard from here on.
+    if (session.resumeCommand === command) this.resumeClaims.release(session);
+    if (session.resumeCommand !== command || session.resumeCwd !== rec.cwd || session.resumePid !== rec.pid) {
+      Object.assign(session, { resumeCommand: command, resumeCwd: rec.cwd, resumePid: rec.pid });
+      this.requestSaveLayout?.();
+    }
+  }
+
+  /** Per-tab hooks for resume-on-restore: prompt/command markers and title-change polling. */
+  private installClaudeTracking(session: TerminalSession, terminal: Terminal): void {
+    const osc = terminal.parser.registerOscHandler(133, (data) => {
+      if (data.startsWith("A")) {
+        if (session.claude.onPromptStart()) this.clearResume(session);
+      } else if (data.startsWith("B")) {
+        session.claude.onCommandStart();
+      }
+      return false;
+    });
+    session.parserDisposables.push(osc);
+    // A title change usually means a program started or ended: look now, at most every 2 s.
+    session.parserDisposables.push(
+      terminal.onTitleChange(() => { if (this.claudePollThrottle()) void this.pollClaude(); })
+    );
+    this.startClaudePoller();
   }
 
   /**
@@ -1055,15 +1318,53 @@ export class TerminalTabManager {
     }); });
   }
 
+  /**
+   * The resume fields a restored tab keeps, and the folder to spawn its shell in.
+   * Claude finds a session by the folder it was started in, so a usable resume
+   * folder wins over the tab's own; an unusable one drops the resume.
+   */
+  private planResumeSpawn(
+    opts: CreateTabOpts | undefined,
+    spawnCwd: string,
+    isDirectory: (p: string) => boolean
+  ): { resume: ResumeFields; sessionCwd: string; resumeDirUsed: boolean } {
+    const feature = this.resumeFeatureOn();
+    // Every way into a tab (saved layout, obsidian:// link, recents, picker) passes here, so the
+    // command is normalised once: lower-case id, exact prefix, or dropped with a Notice.
+    const raw = opts?.resumeCommand;
+    const command = typeof raw === "string" ? normalizeResumeCommand(raw) : undefined;
+    if (raw && !command) {
+      console.warn("[lean-terminal] Claude session ID not valid. Not resumed.");
+      new Notice("Claude session ID not valid. Not resumed.");
+      return { resume: NO_RESUME, sessionCwd: spawnCwd, resumeDirUsed: false };
+    }
+    const resume: ResumeFields = {
+      resumeCommand: command,
+      resumeCwd: feature ? opts?.resumeCwd : undefined,
+      resumePid: feature && command ? opts?.resumePid : undefined,
+    };
+    if (!command || !resume.resumeCwd) return { resume, sessionCwd: spawnCwd, resumeDirUsed: false };
+    const plan = planTabCwd(resume.resumeCwd, this.cwd, isDirectory);
+    if (plan.fellBack) {
+      console.warn(`[lean-terminal] Claude folder not available: ${plan.stored}. Not resumed.`);
+      new Notice(`Claude folder not available: ${plan.stored}. Not resumed.`);
+      return { resume: NO_RESUME, sessionCwd: spawnCwd, resumeDirUsed: false };
+    }
+    return { resume, sessionCwd: plan.spawn, resumeDirUsed: true };
+  }
+
   createTab(opts?: CreateTabOpts): TerminalSession {
     this.sessionCounter++;
     const id = `terminal-${this.sessionCounter}`;
     const name = opts?.name ?? `Terminal ${this.sessionCounter}`;
-    const cwdPlan = planTabCwd(opts?.cwd, this.cwd, (p) => requireNode("fs").statSync(p).isDirectory());
-    const sessionCwd = cwdPlan.spawn;
+    const isDirectory = (p: string): boolean => requireNode("fs").statSync(p).isDirectory();
+    const cwdPlan = planTabCwd(opts?.cwd, this.cwd, isDirectory);
+    const { resume, sessionCwd, resumeDirUsed } = this.planResumeSpawn(opts, cwdPlan.spawn, isDirectory);
     if (cwdPlan.fellBack) {
       console.warn(`[lean-terminal] Folder not available: ${cwdPlan.stored}. Opened ${sessionCwd} instead.`);
-      new Notice(`Folder not available: ${cwdPlan.stored}. Opened the vault root instead.`);
+      if (!resumeDirUsed) {
+        new Notice(`Folder not available: ${cwdPlan.stored}. Opened the vault root instead.`);
+      }
     }
 
     const containerEl = this.terminalHostEl.createDiv({ cls: "terminal-session" });
@@ -1116,7 +1417,8 @@ export class TerminalTabManager {
       containerEl,
       color: opts?.color ?? "",
       cwd: cwdPlan.stored,
-      resumeCommand: opts?.resumeCommand,
+      ...resume,
+      claude: new ResumeTracker(),
       parserDisposables: [],
       mode2031: false,
       pinned: opts?.pinned ?? false,
@@ -1141,6 +1443,7 @@ export class TerminalTabManager {
     });
 
     this.sessions.push(session);
+    if (this.resumeFeatureOn()) this.installClaudeTracking(session, terminal);
     this.switchTab(id);
     this.renderTabBar();
     this.requestSaveLayout?.();
@@ -1195,6 +1498,8 @@ export class TerminalTabManager {
   }
 
   private teardownSession(session: TerminalSession): void {
+    session.claude.teardown(); // from here nothing clears the stored resume fields
+    this.resumeClaims.release(session);
     session.autocomplete?.dispose();
     for (const d of session.parserDisposables) d.dispose();
     session.parserDisposables = [];
@@ -1317,6 +1622,7 @@ export class TerminalTabManager {
     }
     this.sessions = [];
     this.activeId = null;
+    this.stopClaudePoller();
   }
 
   private notifyCompletion(session: TerminalSession, exitCode: number): void {

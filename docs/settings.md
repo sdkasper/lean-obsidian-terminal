@@ -19,6 +19,7 @@
 | Persist terminal buffer | On | Save scrollback history across restarts. Disable to reduce workspace.json size |
 | Recent sessions to keep | 10 | Closed-tab rescue buffer size. Set to 0 to disable |
 | Enable Claude Code integration | Off | Scan `~/.claude/` for sessions, register the `obsidian://lean-terminal` URI handler, include Claude sessions in the restore picker |
+| Resume Claude sessions on restore | Off | After a plugin update, a disable/enable or an Obsidian restart, bring the terminal back and resume each tab's Claude session (see [Claude Code integration](claude-code-integration.md#resume-on-restore)). macOS and Linux only |
 | Registry note path | claude-sessions.md | Vault-relative path to the auto-maintained Claude sessions registry |
 | Registry sessions to keep | 25 | Max Claude sessions listed in the registry note and picker |
 | Copy on select | Off | Automatically copy selected text to the clipboard |
