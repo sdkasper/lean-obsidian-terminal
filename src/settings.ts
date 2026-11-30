@@ -41,6 +41,9 @@ export type WikiLinkInsertMode = "wikilink" | "vault-path" | "absolute-path";
 
 export type CursorStyle = "block" | "bar" | "underline";
 
+const GPU_ACCELERATION_DESC =
+  "Draw the terminal with WebGL for smoother typing and scrolling. Falls back to the standard renderer if the GPU is unavailable. Applies to newly opened tabs.";
+
 export interface TerminalPluginSettings {
   shellPath: string;      // legacy — kept for migration, not surfaced in UI
   shellPathWin: string;
@@ -55,6 +58,7 @@ export interface TerminalPluginSettings {
   backgroundColor: string;
   cursorBlink: boolean;
   cursorStyle: CursorStyle;
+  gpuAcceleration: boolean;
   copyOnSelect: boolean;
   scrollback: number;
   ribbonIcon: string;
@@ -101,6 +105,7 @@ export const DEFAULT_SETTINGS: TerminalPluginSettings = {
   backgroundColor: "",
   cursorBlink: true,
   cursorStyle: "block",
+  gpuAcceleration: true,
   copyOnSelect: false,
   scrollback: 5000,
   ribbonIcon: "terminal",
@@ -404,6 +409,11 @@ export class TerminalSettingTab extends PluginSettingTab {
               key: "cursorStyle",
               options: { block: "Block", bar: "Bar ( | )", underline: "Underline ( _ )" },
             },
+          },
+          {
+            name: "GPU acceleration",
+            desc: GPU_ACCELERATION_DESC,
+            control: { type: "toggle", key: "gpuAcceleration" },
           },
           {
             name: "Background color",
@@ -1244,6 +1254,16 @@ export class TerminalSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         });
       });
+
+    new Setting(containerEl)
+      .setName("GPU acceleration")
+      .setDesc(GPU_ACCELERATION_DESC)
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.gpuAcceleration).onChange(async (value) => {
+          this.plugin.settings.gpuAcceleration = value;
+          await this.plugin.saveSettings();
+        })
+      );
 
     this.buildBackgroundRow(
       new Setting(containerEl)
