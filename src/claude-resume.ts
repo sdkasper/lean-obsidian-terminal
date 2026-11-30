@@ -29,7 +29,7 @@ function parseObject(raw: string): Record<string, unknown> | null {
   }
 }
 
-function isPid(v: unknown): v is number {
+export function isPid(v: unknown): v is number {
   return typeof v === "number" && Number.isInteger(v) && v > 0;
 }
 
@@ -135,16 +135,23 @@ export function guardDecision(
   return decision;
 }
 
+/** Resume-on-restore is switched on and this platform supports it (it reads ~/.claude and runs `ps`: not Windows). */
+export function resumeSupported(settings: { resumeClaudeOnRestore: boolean }, platform: string): boolean {
+  return settings.resumeClaudeOnRestore && platform !== "win32";
+}
+
 /**
  * Decides when a tab's stored resume fields must be cleared. One per tab.
  * Every method that can say "clear" returns true; the caller clears the three
  * fields. Once teardown has begun nothing ever clears.
  */
 export class ResumeTracker {
+  // Two flags, not one: `recordSeen` lasts until a reset (Claude was seen at all),
+  // `recordSinceWrite` restarts at each write (our command left a trace).
   private recordSeen = false;
   private recordSinceWrite = false;
-  private wrote = false;
-  private commandStarted = false;
+  /** none: nothing written; written: we wrote the command; running: OSC 133 B said it started. */
+  private phase: "none" | "written" | "running" = "none";
   private tornDown = false;
 
   teardown(): void {
@@ -157,14 +164,13 @@ export class ResumeTracker {
 
   /** The resume command was written to the shell. */
   onWrite(): void {
-    this.wrote = true;
-    this.commandStarted = false;
+    this.phase = "written";
     this.recordSinceWrite = false;
   }
 
   /** OSC 133 B: a command started. Only counts for the command we wrote. */
   onCommandStart(): void {
-    if (this.wrote) this.commandStarted = true;
+    if (this.phase === "written") this.phase = "running";
   }
 
   /** A session record for this tab was read. */
@@ -188,8 +194,8 @@ export class ResumeTracker {
    */
   onPromptStart(): boolean {
     if (this.tornDown) return false;
-    if (this.wrote) {
-      if (!this.commandStarted) return false;
+    if (this.phase !== "none") {
+      if (this.phase === "written") return false;
       this.reset();
       return true;
     }
@@ -205,8 +211,8 @@ export class ResumeTracker {
    * have no OSC 133, clear if no B and no record showed up.
    */
   onBackstop(): boolean {
-    if (this.tornDown || !this.wrote) return false;
-    if (this.commandStarted || this.recordSinceWrite) return false;
+    if (this.tornDown || this.phase === "none") return false;
+    if (this.phase === "running" || this.recordSinceWrite) return false;
     this.reset();
     return true;
   }
@@ -214,8 +220,7 @@ export class ResumeTracker {
   private reset(): void {
     this.recordSeen = false;
     this.recordSinceWrite = false;
-    this.wrote = false;
-    this.commandStarted = false;
+    this.phase = "none";
   }
 }
 
@@ -243,6 +248,7 @@ export class ResumeClaims<T> {
     for (const [id, o] of this.owners) if (o === owner) this.owners.delete(id);
   }
 
+  /** Used by tests. */
   holdsAny(owner: T): boolean {
     for (const o of this.owners.values()) if (o === owner) return true;
     return false;

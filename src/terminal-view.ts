@@ -6,7 +6,8 @@ import { pushRecentSession } from "./recent-sessions";
 import { requireNode, nodeProcess } from "./node-api";
 import { handleEscapeKey } from "./escape-focus";
 import type TerminalPlugin from "./main";
-import { RESUME_CMD_RE, type SavedViewState, type SavedTab } from "./session-state";
+import { RESUME_CMD_RE, resumeFieldsOf, type SavedViewState, type SavedTab } from "./session-state";
+import { isPid } from "./claude-resume";
 
 export class TerminalView extends ItemView {
   private plugin: TerminalPlugin;
@@ -283,9 +284,7 @@ export class TerminalView extends ItemView {
         color: tab.color,
         cwd: tab.cwd,
         bufferSerial: tab.bufferSerial,
-        resumeCommand: tab.resumeCommand,
-        resumeCwd: tab.resumeCwd,
-        resumePid: tab.resumePid,
+        ...resumeFieldsOf(tab),
         pinned: tab.pinned,
       });
     }
@@ -304,15 +303,11 @@ export function sanitizeTab(raw: unknown): SavedTab {
     color: typeof t.color === "string" ? t.color : "",
     cwd: typeof t.cwd === "string" ? t.cwd : "",
     bufferSerial: typeof t.bufferSerial === "string" ? t.bufferSerial : undefined,
-    resumeCommand: typeof t.resumeCommand === "string" && RESUME_CMD_RE.test(t.resumeCommand)
-      ? t.resumeCommand
-      : undefined,
+    resumeCommand: resumeOk ? t.resumeCommand : undefined,
     resumeCwd: resumeOk && typeof t.resumeCwd === "string" && t.resumeCwd.startsWith("/")
       ? t.resumeCwd
       : undefined,
-    resumePid: resumeOk && typeof t.resumePid === "number" && Number.isInteger(t.resumePid) && t.resumePid > 0
-      ? t.resumePid
-      : undefined,
+    resumePid: resumeOk && isPid(t.resumePid) ? t.resumePid : undefined,
     pinned: typeof t.pinned === "boolean" ? t.pinned : undefined,
   };
 }

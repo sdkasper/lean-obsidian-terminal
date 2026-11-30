@@ -13,7 +13,8 @@ import { requireNode, nodeProcess } from "./node-api";
 import { pickTerminalLeaf } from "./terminal-leaf";
 import { resolveLastSeen, shouldShowNotice } from "./update-notice";
 import { UpdateNoticeModal } from "./update-notice-modal";
-import { readUnloadState, writeUnloadState, deleteUnloadState } from "./unload-state";
+import { resumeSupported } from "./claude-resume";
+import { UNLOAD_STATE_FILE, readUnloadState, writeUnloadState, deleteUnloadState } from "./unload-state";
 
 // Public API types for downstream plugins (e.g. companion key-binding plugins).
 export type { TerminalSession } from "./terminal-tab-manager";
@@ -31,7 +32,11 @@ export default class TerminalPlugin extends Plugin {
   private hadSavedData = false;
   /** Plugin folder; set in onload. Holds unload-state.json. */
   private pluginDir = "";
-  /** True once onunload has run: the views are being torn down, not closed by the user. */
+  /**
+   * True when the cleanup registered last in onload captured the terminal state
+   * (the views are being torn down for a disable/update, not closed by the user).
+   * False when the capture failed or the setting is off.
+   */
   unloading = false;
 
   /**
@@ -277,7 +282,11 @@ export default class TerminalPlugin extends Plugin {
    * Written to a file of its own, never data.json (see unload-state.ts).
    */
   private resumeEnabled(): boolean {
-    return this.settings.resumeClaudeOnRestore && nodeProcess.platform !== "win32" && !!this.pluginDir;
+    return resumeSupported(this.settings, nodeProcess.platform) && !!this.pluginDir;
+  }
+
+  private unloadStateFile(): string {
+    return requireNode("path").join(this.pluginDir, UNLOAD_STATE_FILE);
   }
 
   /** True when the capture was written (or there was nothing to keep). */
@@ -287,8 +296,7 @@ export default class TerminalPlugin extends Plugin {
       const states = this.app.workspace
         .getLeavesOfType(VIEW_TYPE_TERMINAL)
         .map((leaf) => leaf.getViewState().state);
-      const path = requireNode("path");
-      writeUnloadState(requireNode("fs"), this.pluginDir, (...p) => path.join(...p), states);
+      writeUnloadState(requireNode("fs"), this.unloadStateFile(), states);
       return true;
     } catch (err) {
       console.error("[lean-terminal] Could not save the terminal state for reload:", err);
@@ -303,16 +311,15 @@ export default class TerminalPlugin extends Plugin {
   private async restoreUnloadedViews(): Promise<void> {
     if (!this.pluginDir) return;
     const fs = requireNode("fs");
-    const path = requireNode("path");
-    const join = (...p: string[]): string => path.join(...p);
+    const file = this.unloadStateFile();
     if (!this.resumeEnabled()) {
-      deleteUnloadState(fs, this.pluginDir, join); // a stale capture must not reopen later
+      deleteUnloadState(fs, file); // a stale capture must not reopen later
       return;
     }
-    const entries = readUnloadState(fs, this.pluginDir, join);
+    const entries = readUnloadState(fs, file);
     if (entries === null) return;
     if (this.app.workspace.getLeavesOfType(VIEW_TYPE_TERMINAL).length > 0) {
-      deleteUnloadState(fs, this.pluginDir, join);
+      deleteUnloadState(fs, file);
       return;
     }
     let opened = 0;
@@ -325,7 +332,8 @@ export default class TerminalPlugin extends Plugin {
       });
       opened++;
     }
-    if (opened > 0 || entries.length === 0) deleteUnloadState(fs, this.pluginDir, join);
+    // entries.length === 0: the file existed but held nothing usable (corrupt or empty); drop it.
+    if (opened > 0 || entries.length === 0) deleteUnloadState(fs, file);
   }
 
   private newTerminalLeaf(): WorkspaceLeaf | null {

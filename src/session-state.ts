@@ -52,5 +52,25 @@ export interface RecentSession extends SavedTab {
 /** Claude session ids are UUID v4. */
 export const SESSION_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
+const RESUME_PREFIX = "claude --resume ";
+
 /** `claude --resume <uuid>`: the only resume command that is ever stored or run. */
-export const RESUME_CMD_RE = /^claude --resume [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+export const RESUME_CMD_RE = new RegExp(`^${RESUME_PREFIX}${SESSION_ID_RE.source.slice(1)}`, SESSION_ID_RE.flags);
+
+export function resumeCommandFor(sessionId: string): string {
+  return RESUME_PREFIX + sessionId;
+}
+
+/** The session id in a stored resume command (one that already passed RESUME_CMD_RE). */
+export function sessionIdFromResume(command: string): string {
+  return command.slice(RESUME_PREFIX.length);
+}
+
+/** The three fields that say "resume this Claude session on restore". They travel together. */
+export type ResumeFields = Pick<SavedTab, "resumeCommand" | "resumeCwd" | "resumePid">;
+
+export const NO_RESUME: ResumeFields = { resumeCommand: undefined, resumeCwd: undefined, resumePid: undefined };
+
+export function resumeFieldsOf(src: ResumeFields): ResumeFields {
+  return { resumeCommand: src.resumeCommand, resumeCwd: src.resumeCwd, resumePid: src.resumePid };
+}

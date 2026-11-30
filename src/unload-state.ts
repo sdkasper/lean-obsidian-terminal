@@ -18,10 +18,6 @@ export interface UnloadFs {
   rmSync(path: string, options?: { force?: boolean }): void;
 }
 
-function file(dir: string, join: (...p: string[]) => string): string {
-  return join(dir, UNLOAD_STATE_FILE);
-}
-
 /** A leaf's state counts only when it carries at least one tab. */
 export function hasTabs(state: unknown): boolean {
   if (!state || typeof state !== "object") return false;
@@ -33,13 +29,7 @@ export function hasTabs(state: unknown): boolean {
  * Write the captured states (tmp file, then rename). With nothing to keep, delete
  * any old file so a terminal closed on purpose stays closed.
  */
-export function writeUnloadState(
-  fs: UnloadFs,
-  dir: string,
-  join: (...p: string[]) => string,
-  states: unknown[]
-): void {
-  const target = file(dir, join);
+export function writeUnloadState(fs: UnloadFs, target: string, states: unknown[]): void {
   const keep = states.filter(hasTabs);
   if (keep.length === 0) {
     fs.rmSync(target, { force: true });
@@ -51,12 +41,7 @@ export function writeUnloadState(
 }
 
 /** The captured states, or null when there is no file. A corrupt file reads as []. */
-export function readUnloadState(
-  fs: UnloadFs,
-  dir: string,
-  join: (...p: string[]) => string
-): unknown[] | null {
-  const target = file(dir, join);
+export function readUnloadState(fs: UnloadFs, target: string): unknown[] | null {
   if (!fs.existsSync(target)) return null;
   try {
     const v: unknown = JSON.parse(fs.readFileSync(target, "utf-8"));
@@ -66,10 +51,6 @@ export function readUnloadState(
   }
 }
 
-export function deleteUnloadState(
-  fs: UnloadFs,
-  dir: string,
-  join: (...p: string[]) => string
-): void {
-  fs.rmSync(file(dir, join), { force: true });
+export function deleteUnloadState(fs: UnloadFs, target: string): void {
+  fs.rmSync(target, { force: true });
 }

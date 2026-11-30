@@ -1,8 +1,9 @@
 import { describe, it, expect } from "vitest";
 import {
   parseClaudeRecord, parseSessionFile, parsePsTable, findTabClaude, parseProcStart,
-  startMatches, guardDecision, ResumeTracker, ResumeClaims, makeThrottle, type ClaudeRecord, type SessionFile,
+  startMatches, guardDecision, ResumeTracker, ResumeClaims, makeThrottle, resumeSupported, type ClaudeRecord, type SessionFile,
 } from "./claude-resume";
+import { RESUME_CMD_RE, resumeCommandFor, sessionIdFromResume } from "./session-state";
 
 const ID = "ba1b35f6-3dca-44df-b1c1-3577191339f9";
 const ID2 = "e3df138d-ed7b-4e12-bb79-5074d6bc61a4";
@@ -216,5 +217,22 @@ describe("ResumeClaims", () => {
     expect(c.holdsAny(b)).toBe(false);
     expect(c.claim("s1", d, holds)).toBe(true);
     expect(c.holdsAny(d)).toBe(true);
+  });
+});
+
+describe("resume command helpers", () => {
+  const id = "ba1b35f6-3dca-44df-b1c1-3577191339f9";
+  it("round-trips a session id and matches RESUME_CMD_RE", () => {
+    expect(resumeCommandFor(id)).toBe(`claude --resume ${id}`);
+    expect(sessionIdFromResume(resumeCommandFor(id))).toBe(id);
+    expect(RESUME_CMD_RE.test(resumeCommandFor(id))).toBe(true);
+    expect(RESUME_CMD_RE.test(`claude --resume ${id}; echo hi`)).toBe(false);
+    expect(RESUME_CMD_RE.test("claude --resume nope")).toBe(false);
+    expect(RESUME_CMD_RE.test(resumeCommandFor(id.toUpperCase()))).toBe(true);
+  });
+  it("resumeSupported: setting on and not Windows", () => {
+    expect(resumeSupported({ resumeClaudeOnRestore: true }, "darwin")).toBe(true);
+    expect(resumeSupported({ resumeClaudeOnRestore: true }, "win32")).toBe(false);
+    expect(resumeSupported({ resumeClaudeOnRestore: false }, "linux")).toBe(false);
   });
 });

@@ -191,7 +191,7 @@ describe("auto resume: two tabs on one session", () => {
     a.promptA();
     expect(claims.holdsAny(a.session)).toBe(true);
     const proto = TerminalTabManager.prototype as unknown as Record<string, (s: unknown) => void>;
-    const mgr = { resumeClaims: claims, claims: proto.claims, requestSaveLayout: () => {} };
+    const mgr = { resumeClaims: claims, requestSaveLayout: () => {} };
     proto.clearResume.call(mgr, a.session);
     expect(claims.holdsAny(a.session)).toBe(false);
 
@@ -224,6 +224,7 @@ describe("record discovery (applyClaudeRecord)", () => {
     const saves = vi.fn();
     const mgr = Object.create(TerminalTabManager.prototype) as Record<string, unknown>;
     mgr.requestSaveLayout = saves;
+    mgr.resumeClaims = new ResumeClaims();
     mgr.clearResume = (TerminalTabManager.prototype as unknown as Record<string, unknown>).clearResume;
     mgr.recordIsResumable = () => true;
     const session = {
@@ -242,7 +243,6 @@ describe("record discovery (applyClaudeRecord)", () => {
     const t = tab({ resumeCommand: CMD });
     const claims = new ResumeClaims<unknown>();
     t.mgr.resumeClaims = claims;
-    t.mgr.claims = (TerminalTabManager.prototype as unknown as Record<string, unknown>).claims;
     claims.claim(ID, t.session, () => true);
     t.apply(new Map([[50, [60]]]));
     expect(claims.holdsAny(t.session)).toBe(false);
