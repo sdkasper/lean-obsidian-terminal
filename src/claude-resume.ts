@@ -41,7 +41,7 @@ export function parseClaudeRecord(raw: string): ClaudeRecord | null {
   if (!isPid(o.pid)) return null;
   if (typeof o.sessionId !== "string" || !SESSION_ID_RE.test(o.sessionId)) return null;
   if (typeof o.cwd !== "string" || !o.cwd.startsWith("/")) return null;
-  return { pid: o.pid, sessionId: o.sessionId, cwd: o.cwd };
+  return { pid: o.pid, sessionId: o.sessionId.toLowerCase(), cwd: o.cwd };
 }
 
 export function parseSessionFile(raw: string): SessionFile | null {
@@ -50,7 +50,7 @@ export function parseSessionFile(raw: string): SessionFile | null {
   if (!isPid(o.pid)) return null;
   if (typeof o.sessionId !== "string" || !SESSION_ID_RE.test(o.sessionId)) return null;
   if (typeof o.procStart !== "string" || !o.procStart) return null;
-  return { pid: o.pid, sessionId: o.sessionId, procStart: o.procStart };
+  return { pid: o.pid, sessionId: o.sessionId.toLowerCase(), procStart: o.procStart };
 }
 
 /** Parse `ps -axo pid=,ppid=` output into parent pid → child pids. */

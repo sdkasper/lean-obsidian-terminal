@@ -6,7 +6,7 @@ import { pushRecentSession } from "./recent-sessions";
 import { requireNode, nodeProcess } from "./node-api";
 import { handleEscapeKey } from "./escape-focus";
 import type TerminalPlugin from "./main";
-import { RESUME_CMD_RE, resumeFieldsOf, type SavedViewState, type SavedTab } from "./session-state";
+import { normalizeResumeCommand, resumeFieldsOf, type SavedViewState, type SavedTab } from "./session-state";
 import { isPid } from "./claude-resume";
 
 export class TerminalView extends ItemView {
@@ -297,13 +297,14 @@ export class TerminalView extends ItemView {
 
 export function sanitizeTab(raw: unknown): SavedTab {
   const t = (raw && typeof raw === "object" ? raw : {}) as Partial<SavedTab>;
-  const resumeOk = typeof t.resumeCommand === "string" && RESUME_CMD_RE.test(t.resumeCommand);
+  const resumeCommand = typeof t.resumeCommand === "string" ? normalizeResumeCommand(t.resumeCommand) : undefined;
+  const resumeOk = resumeCommand !== undefined;
   return {
     name: typeof t.name === "string" ? t.name : "Terminal",
     color: typeof t.color === "string" ? t.color : "",
     cwd: typeof t.cwd === "string" ? t.cwd : "",
     bufferSerial: typeof t.bufferSerial === "string" ? t.bufferSerial : undefined,
-    resumeCommand: resumeOk ? t.resumeCommand : undefined,
+    resumeCommand,
     resumeCwd: resumeOk && typeof t.resumeCwd === "string" && t.resumeCwd.startsWith("/")
       ? t.resumeCwd
       : undefined,

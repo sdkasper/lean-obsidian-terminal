@@ -287,3 +287,48 @@ describe("record discovery (applyClaudeRecord)", () => {
     expect(t.session.resumeCommand).toBeUndefined();
   });
 });
+
+describe("planResumeSpawn normalises every incoming resume command", () => {
+  type Plan = (o: unknown, cwd: string, isDir: (p: string) => boolean) => {
+    resume: { resumeCommand?: string; resumeCwd?: string; resumePid?: number };
+    sessionCwd: string;
+  };
+  const plan = (command: string | undefined, feature = true) => {
+    const mgr = Object.create(TerminalTabManager.prototype) as Record<string, unknown>;
+    mgr.resumeFeatureOn = () => feature;
+    mgr.cwd = "/v";
+    const fn = (TerminalTabManager.prototype as unknown as { planResumeSpawn: Plan }).planResumeSpawn;
+    return fn.call(mgr, { resumeCommand: command, resumeCwd: "/v/Tech", resumePid: 7 }, "/v", () => true);
+  };
+  beforeEach(() => { vi.spyOn(console, "warn").mockImplementation(() => undefined); });
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("keeps a lower-case command and its folder and pid", () => {
+    const r = plan(CMD);
+    expect(r.resume.resumeCommand).toBe(CMD);
+    expect(r.resume.resumeCwd).toBe("/v/Tech");
+    expect(r.resume.resumePid).toBe(7);
+    expect(notices).toEqual([]);
+  });
+  it("lower-cases an upper-case id (the obsidian:// link path)", () => {
+    expect(plan(`claude --resume ${ID.toUpperCase()}`).resume.resumeCommand).toBe(CMD);
+  });
+  it.each([
+    ["an upper-case prefix", `CLAUDE --RESUME ${ID}`],
+    ["a non-v4 id", "claude --resume ba1b35f6-3dca-14df-b1c1-3577191339f9"],
+    ["an injected command", `${CMD}; echo hi`],
+    ["a non-string value (hand-edited data.json)", 123 as unknown as string],
+  ])("drops %s with a Notice and clears the folder and pid", (_n, command) => {
+    const r = plan(command);
+    expect(r.resume.resumeCommand).toBeUndefined();
+    expect(r.resume.resumeCwd).toBeUndefined();
+    expect(r.resume.resumePid).toBeUndefined();
+    expect(r.sessionCwd).toBe("/v");
+    expect(notices).toEqual(["Claude session ID not valid. Not resumed."]);
+  });
+  it("leaves a tab with no resume command alone", () => {
+    const r = plan(undefined);
+    expect(r.resume.resumeCommand).toBeUndefined();
+    expect(notices).toEqual([]);
+  });
+});

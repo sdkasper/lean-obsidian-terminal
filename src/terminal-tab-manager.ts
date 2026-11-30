@@ -30,7 +30,7 @@ import type { TerminalPluginSettings, NotificationSound } from "./settings";
 import { resolveShellPath } from "./settings";
 import type { BinaryManager } from "./binary-manager";
 import {
-  NO_RESUME, resumeCommandFor, resumeFieldsOf, sessionIdFromResume,
+  NO_RESUME, normalizeResumeCommand, resumeCommandFor, resumeFieldsOf, sessionIdFromResume,
   type ResumeFields, type SavedTab,
 } from "./session-state";
 import { WikiLinkAutocomplete, type AutocompleteEntry } from "./wikilink-autocomplete";
@@ -1329,7 +1329,15 @@ export class TerminalTabManager {
     isDirectory: (p: string) => boolean
   ): { resume: ResumeFields; sessionCwd: string; resumeDirUsed: boolean } {
     const feature = this.resumeFeatureOn();
-    const command = opts?.resumeCommand;
+    // Every way into a tab (saved layout, obsidian:// link, recents, picker) passes here, so the
+    // command is normalised once: lower-case id, exact prefix, or dropped with a Notice.
+    const raw = opts?.resumeCommand;
+    const command = typeof raw === "string" ? normalizeResumeCommand(raw) : undefined;
+    if (raw && !command) {
+      console.warn("[lean-terminal] Claude session ID not valid. Not resumed.");
+      new Notice("Claude session ID not valid. Not resumed.");
+      return { resume: NO_RESUME, sessionCwd: spawnCwd, resumeDirUsed: false };
+    }
     const resume: ResumeFields = {
       resumeCommand: command,
       resumeCwd: feature ? opts?.resumeCwd : undefined,

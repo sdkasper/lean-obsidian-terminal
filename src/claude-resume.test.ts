@@ -3,7 +3,7 @@ import {
   parseClaudeRecord, parseSessionFile, parsePsTable, findTabClaude, parseProcStart,
   startMatches, guardDecision, ResumeTracker, ResumeClaims, makeThrottle, resumeSupported, type ClaudeRecord, type SessionFile,
 } from "./claude-resume";
-import { RESUME_CMD_RE, resumeCommandFor, sessionIdFromResume } from "./session-state";
+import { RESUME_CMD_RE, normalizeResumeCommand, resumeCommandFor, sessionIdFromResume } from "./session-state";
 
 const ID = "ba1b35f6-3dca-44df-b1c1-3577191339f9";
 const ID2 = "e3df138d-ed7b-4e12-bb79-5074d6bc61a4";
@@ -27,6 +27,13 @@ describe("parseClaudeRecord", () => {
     ["string pid", rec({ pid: "100" })],
   ])("rejects %s", (_n, raw) => {
     expect(parseClaudeRecord(raw)).toBeNull();
+  });
+});
+
+describe("parsers lower-case the session id", () => {
+  it("parseClaudeRecord and parseSessionFile return a lower-case id", () => {
+    expect(parseClaudeRecord(rec({ sessionId: ID.toUpperCase() }))?.sessionId).toBe(ID);
+    expect(parseSessionFile(rec({ sessionId: ID.toUpperCase() }))?.sessionId).toBe(ID);
   });
 });
 
@@ -228,7 +235,23 @@ describe("resume command helpers", () => {
     expect(RESUME_CMD_RE.test(resumeCommandFor(id))).toBe(true);
     expect(RESUME_CMD_RE.test(`claude --resume ${id}; echo hi`)).toBe(false);
     expect(RESUME_CMD_RE.test("claude --resume nope")).toBe(false);
-    expect(RESUME_CMD_RE.test(resumeCommandFor(id.toUpperCase()))).toBe(true);
+    // exact lower-case form only: an upper-case id or prefix never matches, resumeCommandFor lower-cases
+    expect(RESUME_CMD_RE.test(`claude --resume ${id.toUpperCase()}`)).toBe(false);
+    expect(RESUME_CMD_RE.test(`CLAUDE --RESUME ${id}`)).toBe(false);
+    expect(resumeCommandFor(id.toUpperCase())).toBe(`claude --resume ${id}`);
+  });
+  it("normalizeResumeCommand lower-cases the id and insists on the exact prefix", () => {
+    const up = `claude --resume ${id.toUpperCase()}`;
+    expect(normalizeResumeCommand(up)).toBe(`claude --resume ${id}`);
+    expect(normalizeResumeCommand(`claude --resume ${id}`)).toBe(`claude --resume ${id}`);
+    expect(normalizeResumeCommand(`CLAUDE --RESUME ${id}`)).toBeUndefined();
+    expect(normalizeResumeCommand(`claude --resume ${id}; echo hi`)).toBeUndefined();
+    expect(normalizeResumeCommand(`claude --resume ${id}\n`)).toBeUndefined();
+    expect(normalizeResumeCommand(` claude --resume ${id}`)).toBeUndefined();
+    expect(normalizeResumeCommand("claude --resume nope")).toBeUndefined();
+    expect(normalizeResumeCommand("")).toBeUndefined();
+    const once = normalizeResumeCommand(up);
+    expect(normalizeResumeCommand(once ?? "")).toBe(once);
   });
   it("resumeSupported: setting on and not Windows", () => {
     expect(resumeSupported({ resumeClaudeOnRestore: true }, "darwin")).toBe(true);

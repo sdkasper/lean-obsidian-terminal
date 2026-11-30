@@ -5,6 +5,8 @@ vi.mock("./terminal-tab-manager", () => ({ TerminalTabManager: class {} }));
 vi.mock("./recent-sessions", () => ({ pushRecentSession: vi.fn() }));
 
 import { TerminalView, sanitizeTab } from "./terminal-view";
+import { guardDecision, ResumeClaims } from "./claude-resume";
+import { sessionIdFromResume } from "./session-state";
 
 function fakeWindow() {
   let nextId = 0;
@@ -128,6 +130,32 @@ describe("sanitizeTab resume fields", () => {
     expect(t.resumeCommand).toBeUndefined();
     expect(t.resumeCwd).toBeUndefined();
     expect(t.resumePid).toBeUndefined();
+  });
+  it("stores an upper-case id lower-case and keeps cwd and pid", () => {
+    const t = sanitizeTab({ resumeCommand: cmd.toUpperCase().replace("CLAUDE --RESUME", "claude --resume"), resumeCwd: "/v/Tech", resumePid: 42 });
+    expect(t.resumeCommand).toBe(cmd);
+    expect(t.resumeCwd).toBe("/v/Tech");
+    expect(t.resumePid).toBe(42);
+  });
+  it("drops all three resume fields for an upper-case prefix", () => {
+    const t = sanitizeTab({ resumeCommand: cmd.toUpperCase(), resumeCwd: "/v/Tech", resumePid: 42 });
+    expect(t.resumeCommand).toBeUndefined();
+    expect(t.resumeCwd).toBeUndefined();
+    expect(t.resumePid).toBeUndefined();
+  });
+  it("an upper-case saved id is matched by the guard and the claims like the lower-case one", () => {
+    const id = sessionIdFromResume(cmd);
+    const upper = sanitizeTab({ resumeCommand: `claude --resume ${id.toUpperCase()}`, resumeCwd: "/v/Tech" });
+    const lower = sanitizeTab({ resumeCommand: cmd, resumeCwd: "/v/Tech" });
+    const files = [{ pid: 100, sessionId: id, procStart: "Sun Nov 29 10:38:42 2026" }];
+    const probe = { alive: (p: number) => p === 100, lstart: () => "Sun Nov 29 10:38:42 2026" };
+    const idUp = sessionIdFromResume(upper.resumeCommand ?? "");
+    expect(guardDecision(idUp, undefined, files, probe)).toBe(guardDecision(id, undefined, files, probe));
+    expect(guardDecision(idUp, undefined, files, probe)).toBe("skip");
+    const claims = new ResumeClaims<{ cmd?: string }>();
+    const holds = (o: { cmd?: string }) => o.cmd !== undefined;
+    expect(claims.claim(sessionIdFromResume(lower.resumeCommand ?? ""), { cmd: "x" }, holds)).toBe(true);
+    expect(claims.claim(idUp, { cmd: "x" }, holds)).toBe(false);
   });
   it.each([["relative cwd", { resumeCwd: "Tech" }], ["bad pid", { resumePid: -1 }], ["fractional pid", { resumePid: 1.5 }]])(
     "rejects %s", (_n, extra) => {
