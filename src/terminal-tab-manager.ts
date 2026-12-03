@@ -6,6 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { SearchAddon } from "@xterm/addon-search";
 import { registerOsc52 } from "./osc52-clipboard";
+import { registerMode2031 } from "./mode-2031";
 import { restoreSeparator } from "./restore-separator";
 import type { IDisposable } from "@xterm/xterm";
 import { PtyManager } from "./pty-manager";
@@ -1132,6 +1133,11 @@ export class TerminalTabManager {
     // Write-only: read queries get no reply (see osc52-clipboard.ts).
     session.parserDisposables.push(
       registerOsc52(terminal.parser, (text) => navigator.clipboard.writeText(text))
+    );
+    // Mode 2031: programs that ask for colour-scheme change reports get them from
+    // updateTheme(). Cleared at the next prompt or reset (see mode-2031.ts).
+    session.parserDisposables.push(
+      registerMode2031(terminal.parser, (on) => { session.mode2031 = on; })
     );
 
     terminal.onSelectionChange(() => {
