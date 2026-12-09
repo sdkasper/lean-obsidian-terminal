@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  GpuRenderer, MAX_GPU_FAILURES, isWebgl2Supported, resetWebgl2Probe, syncGpuRenderers,
+  GpuRenderer, MAX_GPU_FAILURES, PROBE_RETRY_MS, isWebgl2Supported, resetWebgl2Probe, syncGpuRenderers,
   type GpuDocument, type GpuRendererAddon, type GpuTerminal,
 } from "./gpu-renderer";
 
@@ -305,14 +305,28 @@ describe("isWebgl2Supported", () => {
     expect(popout.getContext).toHaveBeenCalledTimes(1);
   });
 
-  it("does not cache a failure, so a transient one is retried", () => {
+  it("caches a failure only briefly, so a transient one is retried", () => {
     const { gl } = fakeGl();
     let result: unknown = null;
     const getContext = vi.fn(() => result);
     const doc = { createElement: () => ({ getContext }) } as unknown as GpuDocument;
-    expect(isWebgl2Supported(doc)).toBe(false);
+    expect(isWebgl2Supported(doc, 0)).toBe(false);
     result = gl;
-    expect(isWebgl2Supported(doc)).toBe(true);
+    expect(isWebgl2Supported(doc, PROBE_RETRY_MS - 1)).toBe(false);
+    expect(getContext).toHaveBeenCalledTimes(1);
+    expect(isWebgl2Supported(doc, PROBE_RETRY_MS)).toBe(true);
     expect(getContext).toHaveBeenCalledTimes(2);
+  });
+
+  it("forgets failures, but keeps successes, on a partial reset", () => {
+    const bad = fakeDoc(null);
+    const good = fakeDoc();
+    expect(isWebgl2Supported(bad.doc, 0)).toBe(false);
+    expect(isWebgl2Supported(good.doc, 0)).toBe(true);
+    resetWebgl2Probe(false);
+    expect(isWebgl2Supported(bad.doc, 1)).toBe(false);
+    expect(isWebgl2Supported(good.doc, 1)).toBe(true);
+    expect(bad.getContext).toHaveBeenCalledTimes(2);
+    expect(good.getContext).toHaveBeenCalledTimes(1);
   });
 });

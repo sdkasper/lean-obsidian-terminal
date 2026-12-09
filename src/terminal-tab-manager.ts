@@ -6,7 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { GpuRenderer, syncGpuRenderers } from "./gpu-renderer";
+import { GpuRenderer, resetWebgl2Probe, syncGpuRenderers } from "./gpu-renderer";
 import { registerOsc52 } from "./osc52-clipboard";
 import { restoreSeparator } from "./restore-separator";
 import type { IDisposable } from "@xterm/xterm";
@@ -1188,7 +1188,8 @@ export class TerminalTabManager {
         session.containerEl.removeClass("terminal-session-hidden");
         // One rAF is enough here: the element is already in the DOM, we just
         // need to wait for the CSS visibility change to be painted before fit.
-        window.requestAnimationFrame(() => {
+        // The view's own window, so a popout is not throttled with the main one.
+        session.containerEl.win.requestAnimationFrame(() => {
           if (this.activeId === id && this.sessions.includes(session)) {
             syncGpuRenderers(this.sessions, id, this.settings.gpuAcceleration);
           }
@@ -1483,6 +1484,7 @@ export class TerminalTabManager {
   /** Apply the GPU acceleration setting live. Only the visible tab ever holds a renderer. */
   updateGpuAcceleration(): void {
     if (this.settings.gpuAcceleration) {
+      resetWebgl2Probe(false);
       for (const s of this.sessions) s.gpu.resetFailures();
     }
     syncGpuRenderers(this.sessions, this.activeId, this.settings.gpuAcceleration);

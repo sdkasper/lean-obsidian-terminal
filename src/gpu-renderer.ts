@@ -28,17 +28,25 @@ export const MAX_GPU_FAILURES = 2;
 
 /** Documents (main window, each popout) known to support WebGL2. */
 let webgl2Documents = new WeakSet<ProbeDoc>();
+/** When a document last failed the probe; it is not probed again for a while. */
+let failedProbes = new WeakMap<ProbeDoc, number>();
+/** How long a failed probe is trusted before retrying (a GPU process restart is transient). */
+export const PROBE_RETRY_MS = 30_000;
 
 /**
  * Probe WebGL2 for a document. WebglAddon registers theme and option listeners and
  * adds a link canvas before it discovers WebGL2 is missing, and a failed load does
  * not undo them, so check up front instead of relying on the throw.
  *
- * Only success is cached, per document: a transient failure (GPU process restarting)
- * is probed again on the next attach instead of disabling GPU rendering until restart.
+ * Results are cached per document. Success is kept; a failure only for
+ * PROBE_RETRY_MS, so a transient one (GPU process restarting) does not disable
+ * GPU rendering until restart, and a machine without it is not probed on every
+ * tab switch.
  */
-export function isWebgl2Supported(doc: ProbeDoc): boolean {
+export function isWebgl2Supported(doc: ProbeDoc, now = Date.now()): boolean {
   if (webgl2Documents.has(doc)) return true;
+  const failedAt = failedProbes.get(doc);
+  if (failedAt !== undefined && now - failedAt < PROBE_RETRY_MS) return false;
   let gl: WebGL2RenderingContext | null = null;
   try {
     // A software-only WebGL (SwiftShader) is slower than the DOM renderer.
@@ -46,16 +54,21 @@ export function isWebgl2Supported(doc: ProbeDoc): boolean {
   } catch {
     gl = null;
   }
-  if (!gl) return false;
+  if (!gl) {
+    failedProbes.set(doc, now);
+    return false;
+  }
+  failedProbes.delete(doc);
   // Release the probe context right away; Chromium caps live WebGL contexts.
   gl.getExtension("WEBGL_lose_context")?.loseContext();
   webgl2Documents.add(doc);
   return true;
 }
 
-/** Test hook: forget the cached probe results. */
-export function resetWebgl2Probe(): void {
-  webgl2Documents = new WeakSet<ProbeDoc>();
+/** Forget cached probe failures (the user turned the setting back on), or everything (tests). */
+export function resetWebgl2Probe(all = true): void {
+  failedProbes = new WeakMap<ProbeDoc, number>();
+  if (all) webgl2Documents = new WeakSet<ProbeDoc>();
 }
 
 type LoseContext = Pick<WEBGL_lose_context, "loseContext">;
@@ -151,18 +164,20 @@ export class GpuRenderer {
     } catch (err) {
       this.failures++;
       this.disposeListeners();
+      // A WebglRenderer that throws in its constructor is never registered, so
+      // disposing the addon cannot reach it: release any context it created and
+      // remove the canvases it appended (its option listeners still leak, which is
+      // why failures are capped). Collected before dispose, which may remove a
+      // registered renderer's canvas.
+      const added = canvasesIn(this.terminal.element).filter((c) => !before.has(c));
+      const handles = loseHandles(added);
       // xterm registers an addon before activating it; disposing unregisters it.
       try {
         addon?.dispose();
       } catch {
         // ignore: the DOM renderer is still in place
       }
-      // A WebglRenderer that throws in its constructor is never registered, so the
-      // dispose above cannot reach it: release any context it created and remove
-      // the canvases it appended (its option listeners still leak, which is why
-      // failures are capped).
-      const added = canvasesIn(this.terminal.element).filter((c) => !before.has(c));
-      loseAll(loseHandles(added));
+      loseAll(handles);
       for (const c of added) c.remove();
       console.warn("Terminal: GPU renderer unavailable, using the DOM renderer", err);
       return;
