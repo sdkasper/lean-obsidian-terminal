@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
-  GpuRenderer, MAX_CONTEXT_LOSSES, isWebgl2Supported, resetWebgl2Probe, syncGpuRenderers,
+  GpuRenderer, MAX_GPU_FAILURES, isWebgl2Supported, resetWebgl2Probe, syncGpuRenderers,
   type GpuDocument, type GpuRendererAddon, type GpuTerminal,
 } from "./gpu-renderer";
 
@@ -28,21 +28,27 @@ function fakeAddon() {
  * A terminal whose loadAddon adds a WebGL canvas and a 2D canvas, like WebglAddon.
  * An existing canvas (from before the load) must be left alone.
  */
-function fakeTerminal(opts: { throwOnLoad?: boolean } = {}) {
+function fakeTerminal(opts: { throwOnLoad?: boolean; throwAfterCanvases?: boolean } = {}) {
   const renderer = fakeGl();
-  const canvases: { getContext: ReturnType<typeof vi.fn> }[] = [
-    { getContext: vi.fn(() => { throw new Error("pre-existing canvas must not be touched"); }) },
-  ];
+  type FakeCanvas = { getContext: ReturnType<typeof vi.fn>; remove: () => void };
+  const canvases: FakeCanvas[] = [];
+  const addCanvas = (getContext: FakeCanvas["getContext"]) => {
+    const c: FakeCanvas = { getContext, remove: () => { canvases.splice(canvases.indexOf(c), 1); } };
+    canvases.push(c);
+  };
+  addCanvas(vi.fn(() => { throw new Error("pre-existing canvas must not be touched"); }));
   const element = { querySelectorAll: vi.fn(() => [...canvases]) };
   const terminal = {
     element: element as unknown as HTMLElement,
     loadAddon: vi.fn(() => {
       if (opts.throwOnLoad) throw new Error("WebGL2 not supported");
-      canvases.push({ getContext: vi.fn((type: string) => (type === "webgl2" ? renderer.gl : null)) });
-      canvases.push({ getContext: vi.fn(() => null) }); // link layer: 2D context
+      addCanvas(vi.fn(() => null)); // link layer: 2D context
+      addCanvas(vi.fn((type: string) => (type === "webgl2" ? renderer.gl : null)));
+      // Like a WebglRenderer whose shader setup throws after appending its canvas.
+      if (opts.throwAfterCanvases) throw new Error("shader compile failed");
     }),
   } satisfies GpuTerminal;
-  return { terminal, rendererLoseContext: renderer.loseContext };
+  return { terminal, rendererLoseContext: renderer.loseContext, canvasCount: () => canvases.length };
 }
 
 function fakeDoc(gl: unknown = fakeGl().gl) {
@@ -70,7 +76,7 @@ describe("GpuRenderer", () => {
   it("loads the addon on attach, once", () => {
     const { addon } = fakeAddon();
     const { terminal } = fakeTerminal();
-    const gpu = new GpuRenderer(terminal, () => addon, fakeDoc().doc);
+    const gpu = new GpuRenderer(terminal, () => addon, () => fakeDoc().doc);
     gpu.attach();
     gpu.attach();
     expect(terminal.loadAddon).toHaveBeenCalledTimes(1);
@@ -82,17 +88,30 @@ describe("GpuRenderer", () => {
   it("does not load the addon when WebGL2 is unavailable", () => {
     const create = vi.fn(() => fakeAddon().addon);
     const { terminal } = fakeTerminal();
-    const gpu = new GpuRenderer(terminal, create, fakeDoc(null).doc);
+    const gpu = new GpuRenderer(terminal, create, () => fakeDoc(null).doc);
     gpu.attach();
     expect(create).not.toHaveBeenCalled();
     expect(terminal.loadAddon).not.toHaveBeenCalled();
     expect(gpu.attached).toBe(false);
   });
 
+  it("detach loses the context with the extension fetched at attach time", () => {
+    const { addon } = fakeAddon();
+    const { terminal, rendererLoseContext } = fakeTerminal();
+    const gpu = new GpuRenderer(terminal, () => addon, () => fakeDoc().doc);
+    gpu.attach();
+    // Once a context is lost, getExtension returns null.
+    for (const c of (terminal.element as unknown as { querySelectorAll: () => { getContext: ReturnType<typeof vi.fn> }[] }).querySelectorAll()) {
+      c.getContext.mockImplementation(() => ({ getExtension: () => null }));
+    }
+    gpu.detach();
+    expect(rendererLoseContext).toHaveBeenCalledTimes(1);
+  });
+
   it("detach disposes the addon and loses only the renderer's WebGL context", () => {
     const { addon, lossSub } = fakeAddon();
     const { terminal, rendererLoseContext } = fakeTerminal();
-    const gpu = new GpuRenderer(terminal, () => addon, fakeDoc().doc);
+    const gpu = new GpuRenderer(terminal, () => addon, () => fakeDoc().doc);
     gpu.attach();
     gpu.detach();
     expect(addon.dispose).toHaveBeenCalledTimes(1);
@@ -106,7 +125,7 @@ describe("GpuRenderer", () => {
   it("can attach again after a detach", () => {
     const { terminal } = fakeTerminal();
     const create = vi.fn(() => fakeAddon().addon);
-    const gpu = new GpuRenderer(terminal, create, fakeDoc().doc);
+    const gpu = new GpuRenderer(terminal, create, () => fakeDoc().doc);
     gpu.attach();
     gpu.detach();
     gpu.attach();
@@ -114,20 +133,54 @@ describe("GpuRenderer", () => {
     expect(gpu.attached).toBe(true);
   });
 
-  it("falls back to DOM when the GPU context is lost, and gives up after repeated losses", () => {
+  it("falls back to DOM when the GPU context is lost, gives up after repeated losses, and can be reset", () => {
     const { terminal } = fakeTerminal();
     const made: ReturnType<typeof fakeAddon>[] = [];
     const create = vi.fn(() => { const a = fakeAddon(); made.push(a); return a.addon; });
-    const gpu = new GpuRenderer(terminal, create, fakeDoc().doc);
-    for (let i = 0; i < MAX_CONTEXT_LOSSES; i++) {
+    const gpu = new GpuRenderer(terminal, create, () => fakeDoc().doc);
+    for (let i = 0; i < MAX_GPU_FAILURES; i++) {
       gpu.attach();
       made[i].loseContext();
       expect(made[i].addon.dispose).toHaveBeenCalledTimes(1);
       expect(gpu.attached).toBe(false);
     }
     gpu.attach();
-    expect(create).toHaveBeenCalledTimes(MAX_CONTEXT_LOSSES);
+    expect(create).toHaveBeenCalledTimes(MAX_GPU_FAILURES);
     expect(gpu.attached).toBe(false);
+
+    gpu.resetFailures();
+    gpu.attach();
+    expect(gpu.attached).toBe(true);
+  });
+
+  it("stops retrying after repeated failed loads", () => {
+    const { terminal } = fakeTerminal({ throwOnLoad: true });
+    const create = vi.fn(() => fakeAddon().addon);
+    const gpu = new GpuRenderer(terminal, create, () => fakeDoc().doc);
+    for (let i = 0; i < MAX_GPU_FAILURES + 3; i++) gpu.attach();
+    expect(create).toHaveBeenCalledTimes(MAX_GPU_FAILURES);
+  });
+
+  it("removes canvases and loses contexts left behind by a load that threw midway", () => {
+    const { addon } = fakeAddon();
+    const { terminal, rendererLoseContext, canvasCount } = fakeTerminal({ throwAfterCanvases: true });
+    const gpu = new GpuRenderer(terminal, () => addon, () => fakeDoc().doc);
+    gpu.attach();
+    expect(rendererLoseContext).toHaveBeenCalledTimes(1);
+    expect(canvasCount()).toBe(1); // only the pre-existing canvas
+    expect(gpu.attached).toBe(false);
+  });
+
+  it("resolves the document on every attach", () => {
+    const { terminal } = fakeTerminal();
+    const docs = [fakeDoc(null), fakeDoc()];
+    let i = 0;
+    const gpu = new GpuRenderer(terminal, () => fakeAddon().addon, () => docs[i].doc);
+    gpu.attach();
+    expect(gpu.attached).toBe(false);
+    i = 1;
+    gpu.attach();
+    expect(gpu.attached).toBe(true);
   });
 
   it("ignores a context loss from an addon that was already detached", () => {
@@ -135,7 +188,7 @@ describe("GpuRenderer", () => {
     const first = fakeAddon();
     const second = fakeAddon();
     const addons = [first.addon, second.addon];
-    const gpu = new GpuRenderer(terminal, () => addons.shift()!, fakeDoc().doc);
+    const gpu = new GpuRenderer(terminal, () => addons.shift()!, () => fakeDoc().doc);
     gpu.attach();
     gpu.detach();
     gpu.attach();
@@ -147,7 +200,7 @@ describe("GpuRenderer", () => {
   it("keeps the DOM renderer when loading throws", () => {
     const { addon, lossSub } = fakeAddon();
     const { terminal } = fakeTerminal({ throwOnLoad: true });
-    const gpu = new GpuRenderer(terminal, () => addon, fakeDoc().doc);
+    const gpu = new GpuRenderer(terminal, () => addon, () => fakeDoc().doc);
     expect(() => gpu.attach()).not.toThrow();
     expect(addon.dispose).toHaveBeenCalledTimes(1);
     expect(lossSub.dispose).toHaveBeenCalled();
@@ -157,7 +210,7 @@ describe("GpuRenderer", () => {
 
   it("keeps the DOM renderer when creating the addon throws", () => {
     const { terminal } = fakeTerminal();
-    const gpu = new GpuRenderer(terminal, () => { throw new Error("boom"); }, fakeDoc().doc);
+    const gpu = new GpuRenderer(terminal, () => { throw new Error("boom"); }, () => fakeDoc().doc);
     expect(() => gpu.attach()).not.toThrow();
     expect(terminal.loadAddon).not.toHaveBeenCalled();
     expect(gpu.attached).toBe(false);
@@ -167,14 +220,14 @@ describe("GpuRenderer", () => {
     const { addon } = fakeAddon();
     addon.dispose.mockImplementation(() => { throw new Error("dispose failed"); });
     const { terminal } = fakeTerminal({ throwOnLoad: true });
-    const gpu = new GpuRenderer(terminal, () => addon, fakeDoc().doc);
+    const gpu = new GpuRenderer(terminal, () => addon, () => fakeDoc().doc);
     expect(() => gpu.attach()).not.toThrow();
   });
 
   it("does not throw when dispose throws on detach, and still releases the context", () => {
     const { addon } = fakeAddon();
     const { terminal, rendererLoseContext } = fakeTerminal();
-    const gpu = new GpuRenderer(terminal, () => addon, fakeDoc().doc);
+    const gpu = new GpuRenderer(terminal, () => addon, () => fakeDoc().doc);
     gpu.attach();
     addon.dispose.mockImplementation(() => { throw new Error("dispose failed"); });
     expect(() => gpu.detach()).not.toThrow();
@@ -186,7 +239,7 @@ describe("GpuRenderer", () => {
     const { addon } = fakeAddon();
     const { terminal } = fakeTerminal();
     const d = fakeDoc();
-    const gpu = new GpuRenderer(terminal, () => addon, d.doc);
+    const gpu = new GpuRenderer(terminal, () => addon, () => d.doc);
     gpu.attach();
     d.fontsLoaded();
     expect(addon.clearTextureAtlas).toHaveBeenCalledTimes(1);

@@ -19,10 +19,12 @@ type ProbeDoc = Pick<Document, "createElement">;
 export type GpuDocument = ProbeDoc & { fonts?: Pick<FontFaceSet, "addEventListener" | "removeEventListener"> };
 
 /**
- * After this many lost GPU contexts a terminal stays on the DOM renderer until it
- * is closed, so a broken driver cannot keep a tab flickering between renderers.
+ * After this many failures (lost GPU context, or a load that threw) a terminal
+ * stays on the DOM renderer until it is closed or the setting is turned back on,
+ * so a broken driver cannot keep a tab switching renderers (and a failed load,
+ * which xterm does not fully undo, cannot repeat on every tab switch).
  */
-export const MAX_CONTEXT_LOSSES = 2;
+export const MAX_GPU_FAILURES = 2;
 
 /** Documents (main window, each popout) known to support WebGL2. */
 let webgl2Documents = new WeakSet<ProbeDoc>();
@@ -39,7 +41,8 @@ export function isWebgl2Supported(doc: ProbeDoc): boolean {
   if (webgl2Documents.has(doc)) return true;
   let gl: WebGL2RenderingContext | null = null;
   try {
-    gl = doc.createElement("canvas").getContext("webgl2");
+    // A software-only WebGL (SwiftShader) is slower than the DOM renderer.
+    gl = doc.createElement("canvas").getContext("webgl2", { failIfMajorPerformanceCaveat: true });
   } catch {
     gl = null;
   }
@@ -55,18 +58,40 @@ export function resetWebgl2Probe(): void {
   webgl2Documents = new WeakSet<ProbeDoc>();
 }
 
-/** WebGL2 contexts on canvases that are not in `before` (2D canvases yield none). */
-function newWebglContexts(el: HTMLElement | undefined, before: Set<Element>): WebGL2RenderingContext[] {
-  const found: WebGL2RenderingContext[] = [];
-  if (!el) return found;
-  for (const canvas of Array.from(el.querySelectorAll("canvas"))) {
-    if (before.has(canvas)) continue;
-    // A canvas that already has a context returns it (or null for another type);
-    // every canvas the addon adds has one, so this never creates a context.
-    const gl = canvas.getContext("webgl2");
-    if (gl) found.push(gl);
+type LoseContext = Pick<WEBGL_lose_context, "loseContext">;
+
+function canvasesIn(el: HTMLElement | undefined): HTMLCanvasElement[] {
+  return Array.from(el?.querySelectorAll("canvas") ?? []);
+}
+
+/**
+ * WEBGL_lose_context handles for the WebGL2 contexts of `canvases`. A canvas that
+ * already has a context returns it (or null for another type, such as the 2D link
+ * layer); every canvas the addon adds has one, so this never creates a context.
+ * The extension is fetched now because getExtension returns null once the context
+ * is lost.
+ */
+function loseHandles(canvases: HTMLCanvasElement[]): LoseContext[] {
+  const found: LoseContext[] = [];
+  for (const canvas of canvases) {
+    try {
+      const ext = canvas.getContext("webgl2")?.getExtension("WEBGL_lose_context");
+      if (ext) found.push(ext);
+    } catch {
+      // ignore
+    }
   }
   return found;
+}
+
+function loseAll(handles: LoseContext[]): void {
+  for (const h of handles) {
+    try {
+      h.loseContext();
+    } catch {
+      // ignore: already lost
+    }
+  }
 }
 
 /**
@@ -81,13 +106,17 @@ function newWebglContexts(el: HTMLElement | undefined, before: Set<Element>): We
 export class GpuRenderer {
   private addon: GpuRendererAddon | undefined;
   private disposables: IDisposable[] = [];
-  private contexts: WebGL2RenderingContext[] = [];
-  private losses = 0;
+  private contexts: LoseContext[] = [];
+  private failures = 0;
 
+  /**
+   * `getDoc` is read on every attach, so a view moved to another window probes
+   * and watches fonts in its current document.
+   */
   constructor(
     private readonly terminal: GpuTerminal,
     private readonly createAddon: () => GpuRendererAddon,
-    private readonly doc: GpuDocument,
+    private readonly getDoc: () => GpuDocument,
   ) {}
 
   /** Whether the WebGL renderer is currently loaded. */
@@ -95,12 +124,18 @@ export class GpuRenderer {
     return this.addon !== undefined;
   }
 
+  /** Give a tab that hit MAX_GPU_FAILURES another chance (the setting was turned on). */
+  resetFailures(): void {
+    this.failures = 0;
+  }
+
   /** Switch to the WebGL renderer. No-op if already attached, unsupported or given up. */
   attach(): void {
-    if (this.addon || this.losses >= MAX_CONTEXT_LOSSES) return;
-    if (!isWebgl2Supported(this.doc)) return;
+    if (this.addon || this.failures >= MAX_GPU_FAILURES) return;
+    const doc = this.getDoc();
+    if (!isWebgl2Supported(doc)) return;
 
-    const before = new Set<Element>(Array.from(this.terminal.element?.querySelectorAll("canvas") ?? []));
+    const before = new Set<Element>(canvasesIn(this.terminal.element));
     let addon: GpuRendererAddon | undefined;
     try {
       addon = this.createAddon();
@@ -108,12 +143,13 @@ export class GpuRenderer {
       this.disposables.push(loaded.onContextLoss(() => {
         // Only react if this addon is still the live one.
         if (this.addon !== loaded) return;
-        this.losses++;
+        this.failures++;
         console.warn("Terminal: GPU context lost, using the DOM renderer");
         this.detach();
       }));
       this.terminal.loadAddon(loaded);
     } catch (err) {
+      this.failures++;
       this.disposeListeners();
       // xterm registers an addon before activating it; disposing unregisters it.
       try {
@@ -121,12 +157,19 @@ export class GpuRenderer {
       } catch {
         // ignore: the DOM renderer is still in place
       }
+      // A WebglRenderer that throws in its constructor is never registered, so the
+      // dispose above cannot reach it: release any context it created and remove
+      // the canvases it appended (its option listeners still leak, which is why
+      // failures are capped).
+      const added = canvasesIn(this.terminal.element).filter((c) => !before.has(c));
+      loseAll(loseHandles(added));
+      for (const c of added) c.remove();
       console.warn("Terminal: GPU renderer unavailable, using the DOM renderer", err);
       return;
     }
     this.addon = addon;
-    this.contexts = newWebglContexts(this.terminal.element, before);
-    this.watchFonts(addon);
+    this.contexts = loseHandles(canvasesIn(this.terminal.element).filter((c) => !before.has(c)));
+    this.watchFonts(addon, doc);
   }
 
   /** Switch back to the DOM renderer and release the WebGL context right away. */
@@ -142,13 +185,7 @@ export class GpuRenderer {
     }
     // WebglRenderer.dispose() removes its canvas but never loses the context, so
     // it would count toward Chromium's limit until garbage collected.
-    for (const gl of this.contexts) {
-      try {
-        gl.getExtension("WEBGL_lose_context")?.loseContext();
-      } catch {
-        // ignore
-      }
-    }
+    loseAll(this.contexts);
     this.contexts = [];
   }
 
@@ -157,8 +194,8 @@ export class GpuRenderer {
    * loads. Rebuild it when a font finishes loading later, so fallback glyphs
    * do not stick until something else forces a redraw.
    */
-  private watchFonts(addon: GpuRendererAddon): void {
-    const fonts = this.doc.fonts;
+  private watchFonts(addon: GpuRendererAddon, doc: GpuDocument): void {
+    const fonts = doc.fonts;
     if (!fonts) return;
     const rebuild = () => {
       if (this.addon === addon) addon.clearTextureAtlas();
@@ -184,6 +221,7 @@ export class GpuRenderer {
 /**
  * Give the WebGL renderer to the visible tab only. Hidden tabs detach first, so
  * the visible one never pushes the number of live contexts past the limit.
+ * Pass `enabled: false` to only detach.
  */
 export function syncGpuRenderers(
   sessions: ReadonlyArray<{ id: string; gpu: Pick<GpuRenderer, "attach" | "detach"> }>,

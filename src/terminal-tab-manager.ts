@@ -608,7 +608,7 @@ export class TerminalTabManager {
     terminal.loadAddon(searchAddon);
     terminal.open(containerEl);
     // Attached by switchTab while the tab is visible (see syncGpuRenderers).
-    const gpu = new GpuRenderer(terminal, () => new WebglAddon(), containerEl.ownerDocument);
+    const gpu = new GpuRenderer(terminal, () => new WebglAddon(), () => containerEl.ownerDocument);
 
     terminal.registerLinkProvider({
       provideLinks: (lineNumber: number, callback: (links: ILink[] | undefined) => void) => {
@@ -1173,11 +1173,15 @@ export class TerminalTabManager {
   switchTab(id: string): void {
     this.activeId = id;
 
+    // Hidden tabs release their WebGL context now. The visible tab attaches in
+    // the rAF below, so restoring many tabs (each createTab switches to its tab)
+    // or switching quickly builds a renderer only for the tab that ends up shown.
     for (const session of this.sessions) {
-      if (session.id !== id) session.containerEl.addClass("terminal-session-hidden");
+      if (session.id !== id) {
+        session.containerEl.addClass("terminal-session-hidden");
+        session.gpu.detach();
+      }
     }
-    // Only the visible tab holds a WebGL context; hidden ones release theirs first.
-    syncGpuRenderers(this.sessions, id, this.settings.gpuAcceleration);
 
     for (const session of this.sessions) {
       if (session.id === id) {
@@ -1185,6 +1189,9 @@ export class TerminalTabManager {
         // One rAF is enough here: the element is already in the DOM, we just
         // need to wait for the CSS visibility change to be painted before fit.
         window.requestAnimationFrame(() => {
+          if (this.activeId === id && this.sessions.includes(session)) {
+            syncGpuRenderers(this.sessions, id, this.settings.gpuAcceleration);
+          }
           try {
             fitTerminalSession(session);
           } catch {
@@ -1475,6 +1482,9 @@ export class TerminalTabManager {
 
   /** Apply the GPU acceleration setting live. Only the visible tab ever holds a renderer. */
   updateGpuAcceleration(): void {
+    if (this.settings.gpuAcceleration) {
+      for (const s of this.sessions) s.gpu.resetFailures();
+    }
     syncGpuRenderers(this.sessions, this.activeId, this.settings.gpuAcceleration);
   }
 
