@@ -6,7 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { SearchAddon } from "@xterm/addon-search";
 import { WebglAddon } from "@xterm/addon-webgl";
-import { isWebgl2Supported, loadGpuRenderer } from "./gpu-renderer";
+import { GpuRenderer, syncGpuRenderers } from "./gpu-renderer";
 import { registerOsc52 } from "./osc52-clipboard";
 import { restoreSeparator } from "./restore-separator";
 import type { IDisposable } from "@xterm/xterm";
@@ -97,6 +97,8 @@ export interface TerminalSession {
   /** Floating label shown while a file is dragged over the terminal. */
   dragLabel: HTMLElement;
   searchAddon: SearchAddon;
+  /** WebGL renderer, attached only while this tab is the visible one. */
+  gpu: GpuRenderer;
   overlayEl: HTMLElement;
   toggleSearch: () => void;
   /**
@@ -561,7 +563,7 @@ export class TerminalTabManager {
   private buildXterm(
     containerEl: HTMLElement,
     opts?: CreateTabOpts,
-  ): { terminal: Terminal; fitAddon: FitAddon; serializeAddon: SerializeAddon; searchAddon: SearchAddon } {
+  ): { terminal: Terminal; fitAddon: FitAddon; serializeAddon: SerializeAddon; searchAddon: SearchAddon; gpu: GpuRenderer } {
     const terminal = new Terminal({
       fontSize: this.settings.fontSize,
       fontFamily: this.settings.fontFamily,
@@ -605,9 +607,8 @@ export class TerminalTabManager {
     terminal.loadAddon(serializeAddon);
     terminal.loadAddon(searchAddon);
     terminal.open(containerEl);
-    if (this.settings.gpuAcceleration && isWebgl2Supported(containerEl.ownerDocument)) {
-      loadGpuRenderer(terminal, () => new WebglAddon());
-    }
+    // Attached by switchTab while the tab is visible (see syncGpuRenderers).
+    const gpu = new GpuRenderer(terminal, () => new WebglAddon(), containerEl.ownerDocument);
 
     terminal.registerLinkProvider({
       provideLinks: (lineNumber: number, callback: (links: ILink[] | undefined) => void) => {
@@ -705,7 +706,7 @@ export class TerminalTabManager {
       },
     });
 
-    return { terminal, fitAddon, serializeAddon, searchAddon };
+    return { terminal, fitAddon, serializeAddon, searchAddon, gpu };
   }
 
   private installDragDrop(containerEl: HTMLElement, pty: PtyManager): HTMLElement {
@@ -1072,7 +1073,7 @@ export class TerminalTabManager {
     }
 
     const containerEl = this.terminalHostEl.createDiv({ cls: "terminal-session" });
-    const { terminal, fitAddon, serializeAddon, searchAddon } = this.buildXterm(containerEl, opts);
+    const { terminal, fitAddon, serializeAddon, searchAddon, gpu } = this.buildXterm(containerEl, opts);
     const pty = new PtyManager(this.pluginDir);
     const dragLabel = this.installDragDrop(containerEl, pty);
     const { overlayEl, toggleSearch, resultsDisposable } = this.buildSearchOverlay(containerEl, terminal, searchAddon);
@@ -1128,6 +1129,7 @@ export class TerminalTabManager {
       autocomplete,
       dragLabel,
       searchAddon,
+      gpu,
       overlayEl,
       toggleSearch,
       heldOutput: opts?.bufferSerial ? [] : undefined,
@@ -1172,6 +1174,12 @@ export class TerminalTabManager {
     this.activeId = id;
 
     for (const session of this.sessions) {
+      if (session.id !== id) session.containerEl.addClass("terminal-session-hidden");
+    }
+    // Only the visible tab holds a WebGL context; hidden ones release theirs first.
+    syncGpuRenderers(this.sessions, id, this.settings.gpuAcceleration);
+
+    for (const session of this.sessions) {
       if (session.id === id) {
         session.containerEl.removeClass("terminal-session-hidden");
         // One rAF is enough here: the element is already in the DOM, we just
@@ -1189,8 +1197,6 @@ export class TerminalTabManager {
             // ignore
           }
         });
-      } else {
-        session.containerEl.addClass("terminal-session-hidden");
       }
     }
 
@@ -1200,6 +1206,8 @@ export class TerminalTabManager {
   }
 
   private teardownSession(session: TerminalSession): void {
+    // Before terminal.dispose(), so the WebGL context is released immediately.
+    session.gpu.detach();
     session.autocomplete?.dispose();
     for (const d of session.parserDisposables) d.dispose();
     session.parserDisposables = [];
@@ -1463,6 +1471,11 @@ export class TerminalTabManager {
     for (const session of this.sessions) {
       session.terminal.options.lineHeight = this.settings.lineHeight;
     }
+  }
+
+  /** Apply the GPU acceleration setting live. Only the visible tab ever holds a renderer. */
+  updateGpuAcceleration(): void {
+    syncGpuRenderers(this.sessions, this.activeId, this.settings.gpuAcceleration);
   }
 
   updateMinimumContrastRatio(): void {

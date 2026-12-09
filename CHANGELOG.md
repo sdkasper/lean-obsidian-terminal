@@ -2,6 +2,12 @@
 
 All notable changes to Lean Obsidian Terminal are documented here.
 
+## Unreleased
+
+### Improvements
+
+- **Rendering:** the terminal can now draw with the GPU (xterm.js WebGL) for smoother typing and scrolling. It is on by default and falls back to the standard renderer if WebGL2 is unavailable or the GPU context is lost. Only the visible tab uses the GPU, so many open tabs do not use up the browser's WebGL contexts. Toggle it under Settings > GPU acceleration; the change applies to open tabs right away. The plugin download is about 100 KB larger.
+
 ## 1.7.0 - November 19, 2026
 
 ### Improvements

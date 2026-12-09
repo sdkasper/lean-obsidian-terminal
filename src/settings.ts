@@ -42,7 +42,7 @@ export type WikiLinkInsertMode = "wikilink" | "vault-path" | "absolute-path";
 export type CursorStyle = "block" | "bar" | "underline";
 
 const GPU_ACCELERATION_DESC =
-  "Draw the terminal with WebGL for smoother typing and scrolling. Falls back to the standard renderer if the GPU is unavailable. Applies to newly opened tabs.";
+  "Draw the terminal with WebGL for smoother typing and scrolling. Falls back to the standard renderer if the GPU is unavailable. Turning it off takes effect in open tabs right away.";
 
 export interface TerminalPluginSettings {
   shellPath: string;      // legacy — kept for migration, not surfaced in UI
@@ -607,6 +607,9 @@ export class TerminalSettingTab extends PluginSettingTab {
         break;
       case "minimumContrastRatio":
         this.plugin.updateMinimumContrastRatio();
+        break;
+      case "gpuAcceleration":
+        this.plugin.updateGpuAcceleration();
         break;
       case "tabBarPosition":
         this.plugin.updateTabBarPosition();
@@ -1262,6 +1265,7 @@ export class TerminalSettingTab extends PluginSettingTab {
         toggle.setValue(this.plugin.settings.gpuAcceleration).onChange(async (value) => {
           this.plugin.settings.gpuAcceleration = value;
           await this.plugin.saveSettings();
+          this.plugin.updateGpuAcceleration();
         })
       );
 
