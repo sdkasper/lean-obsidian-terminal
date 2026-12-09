@@ -229,6 +229,10 @@ export class TerminalView extends ItemView {
     this.tabManager?.updateMinimumContrastRatio();
   }
 
+  updateGpuAcceleration(): void {
+    this.tabManager?.updateGpuAcceleration();
+  }
+
   applyTabBarPosition(): void {
     if (!this.viewContainer) return;
     this.viewContainer.removeClass("terminal-tabs-left");

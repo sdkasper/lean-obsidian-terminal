@@ -41,6 +41,9 @@ export type WikiLinkInsertMode = "wikilink" | "vault-path" | "absolute-path";
 
 export type CursorStyle = "block" | "bar" | "underline";
 
+const GPU_ACCELERATION_DESC =
+  "Draw the terminal with WebGL for smoother typing and scrolling. Falls back to the standard renderer if the GPU is unavailable. Only the visible tab uses the GPU. Changes apply to open tabs right away.";
+
 export interface TerminalPluginSettings {
   shellPath: string;      // legacy — kept for migration, not surfaced in UI
   shellPathWin: string;
@@ -55,6 +58,7 @@ export interface TerminalPluginSettings {
   backgroundColor: string;
   cursorBlink: boolean;
   cursorStyle: CursorStyle;
+  gpuAcceleration: boolean;
   copyOnSelect: boolean;
   scrollback: number;
   ribbonIcon: string;
@@ -101,6 +105,7 @@ export const DEFAULT_SETTINGS: TerminalPluginSettings = {
   backgroundColor: "",
   cursorBlink: true,
   cursorStyle: "block",
+  gpuAcceleration: true,
   copyOnSelect: false,
   scrollback: 5000,
   ribbonIcon: "terminal",
@@ -406,6 +411,11 @@ export class TerminalSettingTab extends PluginSettingTab {
             },
           },
           {
+            name: "GPU acceleration",
+            desc: GPU_ACCELERATION_DESC,
+            control: { type: "toggle", key: "gpuAcceleration" },
+          },
+          {
             name: "Background color",
             desc: "Override the theme background. Leave empty for theme default.",
             render: (setting) => this.buildBackgroundRow(setting),
@@ -597,6 +607,9 @@ export class TerminalSettingTab extends PluginSettingTab {
         break;
       case "minimumContrastRatio":
         this.plugin.updateMinimumContrastRatio();
+        break;
+      case "gpuAcceleration":
+        this.plugin.updateGpuAcceleration();
         break;
       case "tabBarPosition":
         this.plugin.updateTabBarPosition();
@@ -1244,6 +1257,17 @@ export class TerminalSettingTab extends PluginSettingTab {
           await this.plugin.saveSettings();
         });
       });
+
+    new Setting(containerEl)
+      .setName("GPU acceleration")
+      .setDesc(GPU_ACCELERATION_DESC)
+      .addToggle((toggle) =>
+        toggle.setValue(this.plugin.settings.gpuAcceleration).onChange(async (value) => {
+          this.plugin.settings.gpuAcceleration = value;
+          await this.plugin.saveSettings();
+          this.plugin.updateGpuAcceleration();
+        })
+      );
 
     this.buildBackgroundRow(
       new Setting(containerEl)

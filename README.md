@@ -24,6 +24,7 @@ An embedded terminal panel for [Obsidian](https://obsidian.md), powered by [xter
 - Clipboard support: Ctrl+V / Cmd+V paste, Ctrl+C / Cmd+C copy (with selection)
 - Safer paste: pasted text goes through the terminal's own paste handling (bracketed paste where the shell supports it). Hidden characters (control, bidi, zero-width and Unicode tag characters) are removed first, and tabs become spaces in shells that would treat them as completion. A multi-line paste into a shell that runs each line on arrival (cmd, PowerShell, dash, tcsh and unrecognized shells) asks for confirmation and shows the full text. Only zsh, fish, nushell, elvish, xonsh and bash (not macOS bash 3.2) skip that prompt. Limit: a program started inside your shell, such as an `ssh` session to a server with a simpler shell, cannot be told apart from the outer shell, so a multi-line paste into it is not confirmed
 - Clickable URLs in terminal output
+- GPU-accelerated rendering (xterm.js WebGL) for smoother typing and scrolling, with automatic fallback to the standard renderer
 - Auto-resize as the panel resizes or moves; floating status bars no longer cover the last terminal row
 - Shift+Enter inserts a newline without submitting (muscle memory for Claude Code users)
 - Readline shortcuts: Ctrl+K (kill to end), Ctrl+U (kill to start), Ctrl+W (kill word), Ctrl+E (end of line), Ctrl+L (clear screen) - toggle under Settings > Behavior > Readline shortcuts
