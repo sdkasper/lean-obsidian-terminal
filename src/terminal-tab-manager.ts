@@ -1,10 +1,12 @@
 import { Notice, App, FileSystemAdapter, TFile } from "obsidian";
 import type { AppWithDrag, ElectronWithWebUtils, ElectronWithClipboard, FileWithPath } from "./obsidian-internals";
 import { Terminal, type ILink } from "@xterm/xterm";
+import { linkRange } from "./cell-columns";
 import { FitAddon } from "@xterm/addon-fit";
 import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { SearchAddon } from "@xterm/addon-search";
+import { Unicode11Addon } from "@xterm/addon-unicode11";
 import { registerOsc52 } from "./osc52-clipboard";
 import { restoreSeparator } from "./restore-separator";
 import type { IDisposable } from "@xterm/xterm";
@@ -561,6 +563,7 @@ export class TerminalTabManager {
     opts?: CreateTabOpts,
   ): { terminal: Terminal; fitAddon: FitAddon; serializeAddon: SerializeAddon; searchAddon: SearchAddon } {
     const terminal = new Terminal({
+      allowProposedApi: true,
       fontSize: this.settings.fontSize,
       fontFamily: this.settings.fontFamily,
       lineHeight: this.settings.lineHeight,
@@ -602,6 +605,8 @@ export class TerminalTabManager {
     terminal.loadAddon(webLinksAddon);
     terminal.loadAddon(serializeAddon);
     terminal.loadAddon(searchAddon);
+    terminal.loadAddon(new Unicode11Addon());
+    terminal.unicode.activeVersion = "11";
     terminal.open(containerEl);
 
     terminal.registerLinkProvider({
@@ -614,13 +619,8 @@ export class TerminalTabManager {
         let match: RegExpExecArray | null;
         while ((match = re.exec(text)) !== null) {
           const name = match[1];
-          const start = match.index + 1;
-          const end = match.index + match[0].length + 1;
           links.push({
-            range: {
-              start: { x: start, y: lineNumber },
-              end: { x: end, y: lineNumber },
-            },
+            range: linkRange(line, match.index, match[0].length, lineNumber),
             text: match[0],
             decorations: { pointerCursor: true, underline: true },
             activate: (event: MouseEvent) => {
@@ -665,10 +665,7 @@ export class TerminalTabManager {
           if (!target) continue;
           const resolved = target;
           links.push({
-            range: {
-              start: { x: candidate.start + 1, y: lineNumber },
-              end: { x: candidate.end + 1, y: lineNumber },
-            },
+            range: linkRange(line, candidate.start, candidate.end - candidate.start, lineNumber),
             text: candidate.value,
             decorations: { pointerCursor: true, underline: true },
             activate: (_event: MouseEvent) => {
