@@ -192,6 +192,8 @@ export class TerminalView extends ItemView {
       if (container.style.paddingBottom !== padding) container.style.paddingBottom = padding;
       // A layout update must not steal focus from a command palette or another pane.
       this.tabManager.fitActive();
+      // The tab bar may have changed width or just become visible: re-check the fades.
+      this.tabManager.refreshTabOverflow();
     }, 100);
   }
 
@@ -283,6 +285,7 @@ export class TerminalView extends ItemView {
         bufferSerial: tab.bufferSerial,
         resumeCommand: tab.resumeCommand,
         pinned: tab.pinned,
+        userNamed: tab.userNamed,
       });
     }
 
@@ -306,6 +309,7 @@ function sanitizeTab(raw: unknown): SavedTab {
       ? t.resumeCommand
       : undefined,
     pinned: typeof t.pinned === "boolean" ? t.pinned : undefined,
+    userNamed: typeof t.userNamed === "boolean" ? t.userNamed : undefined,
   };
 }
 

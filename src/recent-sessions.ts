@@ -64,6 +64,11 @@ type PickerItem =
   | { kind: "recent"; session: RecentSession; ts: number }
   | { kind: "claude"; session: ClaudeSessionEntry; ts: number };
 
+/** Picker line for a closed tab: the label it showed, else (older entries) its name. */
+export function recentItemText(s: RecentSession): string {
+  return `[Recent] ${s.lastLabel || s.name} - ${s.cwd} (${relativeTime(Date.now() - s.closedAt)})`;
+}
+
 class UnifiedSessionPicker extends FuzzySuggestModal<PickerItem> {
   private plugin: TerminalPlugin;
   private items: PickerItem[];
@@ -81,9 +86,7 @@ class UnifiedSessionPicker extends FuzzySuggestModal<PickerItem> {
 
   getItemText(item: PickerItem): string {
     if (item.kind === "recent") {
-      const s = item.session;
-      const age = relativeTime(Date.now() - s.closedAt);
-      return `[Recent] ${s.name} - ${s.cwd} (${age})`;
+      return recentItemText(item.session);
     }
     const s = item.session;
     const title = s.summary || s.firstPrompt || `(${s.sessionId.slice(0, 8)})`;
@@ -119,6 +122,7 @@ async function restoreRecent(plugin: TerminalPlugin, session: RecentSession): Pr
     cwd: session.cwd,
     bufferSerial: session.bufferSerial,
     resumeCommand: session.resumeCommand,
+    userNamed: session.userNamed,
   };
   await openTabOrView(plugin, opts);
 }
@@ -130,6 +134,7 @@ async function restoreClaude(plugin: TerminalPlugin, entry: ClaudeSessionEntry):
     color: "",
     cwd: entry.cwd || getVaultBasePath(plugin),
     resumeCommand: `claude --resume ${entry.sessionId}`,
+    userNamed: false, // the fallback name; let the tab take Claude's title
   };
   await openTabOrView(plugin, opts);
 }

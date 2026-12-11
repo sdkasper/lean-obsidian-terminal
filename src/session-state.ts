@@ -24,6 +24,13 @@ export interface SavedTab {
   resumeCommand?: string;
   /** Whether this tab was pinned when state was captured. */
   pinned?: boolean;
+  /**
+   * True when the user renamed the tab, so `name` wins over the terminal
+   * title. Absent in older saved layouts (a non-default name implies true).
+   */
+  userNamed?: boolean;
+  /** The label the tab showed when captured, without a status glyph. Display only. */
+  lastLabel?: string;
 }
 
 export interface SavedViewState {

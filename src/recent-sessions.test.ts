@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { relativeTime, pushRecentSession } from "./recent-sessions";
+import { relativeTime, pushRecentSession, recentItemText } from "./recent-sessions";
 import type { SavedTab, RecentSession } from "./session-state";
 import type TerminalPlugin from "./main";
 
@@ -102,5 +102,15 @@ describe("pushRecentSession", () => {
     const plugin = makePlugin(5);
     await pushRecentSession(plugin as unknown as TerminalPlugin, makeTab("Y"));
     expect(plugin.saveSettings).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("recentItemText", () => {
+  const base = { name: "Terminal 3", color: "", cwd: "/v", closedAt: Date.now() };
+  it("shows the label the tab had when it closed", () => {
+    expect(recentItemText({ ...base, lastLabel: "Fix tabs \u00B7 Tech" })).toBe("[Recent] Fix tabs \u00B7 Tech - /v (just now)");
+  });
+  it("falls back to the name for older entries", () => {
+    expect(recentItemText(base)).toBe("[Recent] Terminal 3 - /v (just now)");
   });
 });

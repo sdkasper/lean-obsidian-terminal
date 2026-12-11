@@ -34,7 +34,7 @@ function harness() {
     win, ownerDocument: document, isConnected: true, style: { paddingBottom: "" },
     getBoundingClientRect: () => ({ left: 0, right: 600, top: 0, bottom: 800, width: 600, height: 800 }),
   };
-  const manager = { fitActive: vi.fn(), focusActive: vi.fn(), destroyAll: vi.fn() };
+  const manager = { fitActive: vi.fn(), focusActive: vi.fn(), destroyAll: vi.fn(), refreshTabOverflow: vi.fn() };
   const observer = { observe: vi.fn(), unobserve: vi.fn(), disconnect: vi.fn() };
   const view = Object.create(TerminalView.prototype) as TerminalView;
   Object.assign(view, { viewContainer: container, tabManager: manager, resizeObserver: observer, resizeTimer: null, resizeWindow: null, statusBarEl: null });
