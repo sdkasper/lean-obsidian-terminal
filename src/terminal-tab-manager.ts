@@ -6,6 +6,7 @@ import { WebLinksAddon } from "@xterm/addon-web-links";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import { SearchAddon } from "@xterm/addon-search";
 import { registerOsc52 } from "./osc52-clipboard";
+import { colorSchemeOf, registerMode2031, type ColorScheme } from "./mode-2031";
 import { restoreSeparator } from "./restore-separator";
 import type { IDisposable } from "@xterm/xterm";
 import { PtyManager } from "./pty-manager";
@@ -89,6 +90,8 @@ export interface TerminalSession {
   parserDisposables: IDisposable[];
   /** Mode 2031 state for terminal color queries. */
   mode2031: boolean;
+  /** Light or dark as last reported (or in force when the mode was turned on). */
+  mode2031Scheme?: ColorScheme;
   /** Whether this tab is pinned and cannot be closed. */
   pinned: boolean;
   autocomplete: WikiLinkAutocomplete | null;
@@ -1133,6 +1136,14 @@ export class TerminalTabManager {
     session.parserDisposables.push(
       registerOsc52(terminal.parser, (text) => navigator.clipboard.writeText(text))
     );
+    // Mode 2031: programs that ask for colour-scheme change reports get them from
+    // updateTheme(). Cleared at the next prompt or reset (see mode-2031.ts).
+    session.parserDisposables.push(
+      registerMode2031(terminal.parser, (on) => {
+        session.mode2031 = on;
+        session.mode2031Scheme = on ? this.sessionScheme(session) : undefined;
+      })
+    );
 
     terminal.onSelectionChange(() => {
       if (!this.settings.copyOnSelect) return;
@@ -1414,6 +1425,7 @@ export class TerminalTabManager {
         // Picking a new color reapplies the session theme so a tinted
         // background reflects the new swatch immediately.
         session.terminal.options.theme = resolveSessionTheme(session, this.settings, this.themeRegistry);
+        this.reportColorScheme(session);
         this.renderTabBar();
         this.requestSaveLayout?.();
         menu.remove();
@@ -1430,23 +1442,31 @@ export class TerminalTabManager {
     window.setTimeout(() => activeDocument.addEventListener("click", close, true), 0);
   }
 
+  private sessionScheme(session: TerminalSession): ColorScheme {
+    return colorSchemeOf(session.terminal.options.theme?.background, isObsidianDark());
+  }
+
+  /** Tell a program that turned on mode 2031 when the terminal goes light or dark. */
+  private reportColorScheme(session: TerminalSession): void {
+    if (!session.mode2031) return;
+    const scheme = this.sessionScheme(session);
+    if (scheme === session.mode2031Scheme) return;
+    session.mode2031Scheme = scheme;
+    session.pty.write(`${ESC}[?997;${scheme}n`);
+  }
+
   updateBackgroundColor(): void {
     for (const session of this.sessions) {
       session.terminal.options.theme = resolveSessionTheme(session, this.settings, this.themeRegistry);
+      this.reportColorScheme(session);
     }
   }
 
   /** Re-apply the full theme to all sessions (used when Obsidian switches dark/light). */
   updateTheme(): void {
-    const isDark = isObsidianDark();
     for (const session of this.sessions) {
       session.terminal.options.theme = resolveSessionTheme(session, this.settings, this.themeRegistry);
-
-      // Notify child apps that opted into Mode 2031 color-scheme-change updates
-      if (session.mode2031) {
-        const mode = isDark ? 1 : 2; // 1 = dark, 2 = light
-        session.pty.write(`${ESC}[?997;${mode}n`);
-      }
+      this.reportColorScheme(session);
     }
   }
 
