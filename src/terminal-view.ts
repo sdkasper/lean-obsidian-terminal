@@ -6,7 +6,8 @@ import { pushRecentSession } from "./recent-sessions";
 import { requireNode, nodeProcess } from "./node-api";
 import { handleEscapeKey } from "./escape-focus";
 import type TerminalPlugin from "./main";
-import type { SavedViewState, SavedTab } from "./session-state";
+import { normalizeResumeCommand, resumeFieldsOf, type SavedViewState, type SavedTab } from "./session-state";
+import { isPid } from "./claude-resume";
 
 export class TerminalView extends ItemView {
   private plugin: TerminalPlugin;
@@ -201,7 +202,9 @@ export class TerminalView extends ItemView {
     this.resizeObserver?.disconnect();
     this.resizeObserver = null;
     this.statusBarEl = null;
-    this.tabManager?.destroyAll();
+    // A plugin unload must not push every tab into the recent-sessions picker:
+    // the tabs come back by themselves (see unload-state.ts).
+    this.tabManager?.destroyAll(!this.plugin.unloading);
     this.tabManager = null;
   }
 
@@ -281,7 +284,7 @@ export class TerminalView extends ItemView {
         color: tab.color,
         cwd: tab.cwd,
         bufferSerial: tab.bufferSerial,
-        resumeCommand: tab.resumeCommand,
+        ...resumeFieldsOf(tab),
         pinned: tab.pinned,
       });
     }
@@ -292,19 +295,20 @@ export class TerminalView extends ItemView {
   }
 }
 
-// UUID v4 format: validate resumeCommand matches "claude --resume <uuid>" pattern only
-const RESUME_CMD_RE = /^claude --resume [0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
-
-function sanitizeTab(raw: unknown): SavedTab {
+export function sanitizeTab(raw: unknown): SavedTab {
   const t = (raw && typeof raw === "object" ? raw : {}) as Partial<SavedTab>;
+  const resumeCommand = typeof t.resumeCommand === "string" ? normalizeResumeCommand(t.resumeCommand) : undefined;
+  const resumeOk = resumeCommand !== undefined;
   return {
     name: typeof t.name === "string" ? t.name : "Terminal",
     color: typeof t.color === "string" ? t.color : "",
     cwd: typeof t.cwd === "string" ? t.cwd : "",
     bufferSerial: typeof t.bufferSerial === "string" ? t.bufferSerial : undefined,
-    resumeCommand: typeof t.resumeCommand === "string" && RESUME_CMD_RE.test(t.resumeCommand)
-      ? t.resumeCommand
+    resumeCommand,
+    resumeCwd: resumeOk && typeof t.resumeCwd === "string" && t.resumeCwd.startsWith("/")
+      ? t.resumeCwd
       : undefined,
+    resumePid: resumeOk && isPid(t.resumePid) ? t.resumePid : undefined,
     pinned: typeof t.pinned === "boolean" ? t.pinned : undefined,
   };
 }

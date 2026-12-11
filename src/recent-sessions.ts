@@ -119,6 +119,8 @@ async function restoreRecent(plugin: TerminalPlugin, session: RecentSession): Pr
     cwd: session.cwd,
     bufferSerial: session.bufferSerial,
     resumeCommand: session.resumeCommand,
+    resumeCwd: session.resumeCwd,
+    resumePid: session.resumePid,
   };
   await openTabOrView(plugin, opts);
 }
