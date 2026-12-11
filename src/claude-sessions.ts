@@ -254,29 +254,47 @@ function escapeTableCell(s: string): string {
 }
 
 /**
+ * Tab options for resuming a Claude session, or null for a malformed session ID.
+ * Claude Code finds a session from any directory but keeps working in the directory
+ * it was started in, so a session that ran elsewhere needs its own `cwd`. An empty
+ * `cwd` means the vault root; a missing directory falls back in `createTab`.
+ * The command stays fixed: only a validated UUID reaches the shell.
+ */
+export function resumeTabOpts(
+  sessionId: string,
+  cwd: string | undefined,
+  vaultPath: string
+): { name: string; color: string; cwd: string; resumeCommand: string } | null {
+  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) return null;
+  return {
+    name: `Claude ${sessionId.slice(0, 8)}`,
+    color: "",
+    cwd: cwd?.trim() ? cwd : vaultPath,
+    resumeCommand: `claude --resume ${sessionId}`,
+  };
+}
+
+/**
  * Open a terminal tab that runs `claude --resume <sessionId>` on shell spawn.
- * Called from the obsidian://lean-terminal?resume=... protocol handler.
+ * Called from the obsidian://lean-terminal?resume=...[&cwd=...] protocol handler.
  */
 export async function resumeClaudeSession(
   plugin: TerminalPlugin,
-  sessionId: string
+  sessionId: string,
+  cwd?: string
 ): Promise<void> {
   if (!plugin.settings.enableClaudeIntegration) {
     new Notice("Claude integration is disabled in settings.");
     return;
   }
 
-  if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(sessionId)) {
+  const opts = resumeTabOpts(sessionId, cwd, getVaultBasePath(plugin));
+  if (!opts) {
     new Notice("Invalid Claude session ID.");
     return;
   }
 
-  await openTabOrView(plugin, {
-    name: `Claude ${sessionId.slice(0, 8)}`,
-    color: "",
-    cwd: getVaultBasePath(plugin),
-    resumeCommand: `claude --resume ${sessionId}`,
-  });
+  await openTabOrView(plugin, opts);
 }
 
 export function getVaultBasePath(plugin: TerminalPlugin): string {

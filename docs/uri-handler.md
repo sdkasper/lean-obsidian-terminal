@@ -5,7 +5,8 @@ The plugin registers the `obsidian://lean-terminal` protocol handler, usable fro
 | Parameter | Description | Example |
 |-----------|-------------|---------|
 | `cwd` | Open a terminal tab in the given directory (URL-encoded path) | `obsidian://lean-terminal?cwd=%2Fhome%2Fuser%2Fprojects%2Fmy-app` |
-| `resume` | Open a terminal tab and run `claude --resume <session-id>` once the shell is ready (requires Claude integration enabled) | `obsidian://lean-terminal?resume=<uuid>` |
+| `resume` | Open a terminal tab and run `claude --resume <session-id>` once the shell is ready (requires Claude integration enabled). Starts in the vault root unless `cwd` is given as well | `obsidian://lean-terminal?resume=<uuid>` |
+| `resume` + `cwd` | Same, but the tab starts in `cwd`. Use it for sessions that ran outside the vault: Claude Code finds the session from any directory but keeps working in the directory it was started in. A missing directory falls back to the vault root with a notice. The command itself never changes: only a validated session UUID reaches the shell | `obsidian://lean-terminal?resume=<uuid>&cwd=%2Fhome%2Fuser%2Fprojects%2Fmy-app` |
 
 The `cwd` parameter is useful for dashboards and launchers. In an Obsidian note with Dataview JS or a custom button plugin:
 
