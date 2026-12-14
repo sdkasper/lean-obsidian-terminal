@@ -115,7 +115,7 @@ export interface CreateTabOpts {
   pinned?: boolean;
   /**
    * Command to run once the shell is ready, in place of the global startup command.
-   * An empty string opens a plain shell. A creation hint only: it is never saved,
+   * Ignored when `resumeCommand` is set. An empty string opens a plain shell. A creation hint only: it is never saved,
    * so a restored tab never re-runs it.
    */
   startupCommand?: string;

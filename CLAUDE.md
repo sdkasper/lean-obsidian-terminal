@@ -72,7 +72,7 @@ Plugin > View > TabManager > PtyManager chain. BinaryManager handles native modu
 - **Shell quoting**: `shellFamily` returns posix (sh, bash, zsh, dash, ash, ksh, mksh, rbash), fish, powershell, cmd or `unknown`; `quotePath` returns `null` when a name cannot be quoted safely (control characters, cmd `% ! "`, anything non-plain for an `unknown` shell), and callers (drop handler, autocomplete) must handle `null` with a Notice. A leading dash gets a `./` prefix (`.\` for cmd). Never guess quoting rules for a shell not listed
 - **Click-to-open**: `resolvePathTarget` rejects UNC paths (no hover stat, avoids SMB/NTLM and UI stalls); `canOpenDirectly` is an allowlist, and every other file is passed to `shell.showItemInFolder` instead of `shell.openPath`. Do not add Office, RTF, XML, CSV, script or shortcut types
 - **Binary install**: `BinaryManager.download` is single-flight, checks zip entries with `unsafeZipEntry`, extracts into `node-pty.new`, then swaps with rollback (`.old-<timestamp>`); the old install is deleted only after a successful swap. PowerShell paths use `psSingleQuote`, which doubles curly quotes too
-- **Tests**: Vitest suite via `npm test` (262 tests / 21 files as of writing), colocated as `src/*.test.ts` with mocks in `__mocks__/`
+- **Tests**: Vitest suite via `npm test` (278 tests / 23 files as of writing), colocated as `src/*.test.ts` with mocks in `__mocks__/`
 - **Lint**: `npm run lint` runs ESLint (typescript-eslint type-checked + eslint-plugin-obsidianmd). Node API access must go through `src/node-api.ts` structural types - the Obsidian review bot type-checks without `@types/node`
 
 ## Agile Artifacts
