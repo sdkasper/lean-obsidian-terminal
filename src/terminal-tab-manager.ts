@@ -15,6 +15,7 @@ import {
   shellHonorsBracketedPaste, stripEscapes, tabsToSpaces, hasControlChars,
 } from "./path-links";
 import { planTabCwd } from "./tab-cwd";
+import { pickStartupCommand } from "./startup-command";
 import { PasteConfirmModal } from "./paste-confirm-modal";
 import { requireNode, nodeProcess } from "./node-api";
 import { isObsidianDark } from "./themes";
@@ -112,6 +113,12 @@ export interface CreateTabOpts {
   bufferSerial?: string;
   resumeCommand?: string;
   pinned?: boolean;
+  /**
+   * Command to run once the shell is ready, in place of the global startup command.
+   * An empty string opens a plain shell. A creation hint only: it is never saved,
+   * so a restored tab never re-runs it.
+   */
+  startupCommand?: string;
 }
 
 /** Play a notification sound via the Web Audio API. */
@@ -1145,11 +1152,10 @@ export class TerminalTabManager {
     this.renderTabBar();
     this.requestSaveLayout?.();
 
-    // Fresh new tabs (no persisted buffer, no saved resumeCommand) run the global
-    // startup command. A separate path (not session.resumeCommand) keeps it out of
-    // serialized workspace state so it never re-fires on restore.
-    if (!session.resumeCommand && !opts?.bufferSerial && this.settings.startupCommand) {
-      this.setupStartupCommand(session, terminal, this.settings.startupCommand);
+    // Held in setupStartupCommand's closure, never on the session, so it is never saved.
+    const startupCommand = pickStartupCommand(opts, this.settings.startupCommand);
+    if (startupCommand) {
+      this.setupStartupCommand(session, terminal, startupCommand);
     }
 
     // Install the auto-resume OSC listener before the PTY spawns so the first

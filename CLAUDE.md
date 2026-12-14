@@ -34,6 +34,7 @@ src/
   paste-confirm-modal.ts    # Modal that shows the full text of a multi-line paste before it reaches a shell that runs each line
   zip-entries.ts            # Pure check for unsafe zip entry names (absolute, drive, dot-only segments) before extraction
   tab-cwd.ts                # Pure helper: plan a new tab's cwd with an injected isDir check; empty, whitespace or a missing directory spawns in the vault root, the requested path stays stored
+  startup-command.ts        # Pure helper: pick a new tab's startup command; a resume command wins, then the caller's createTab startupCommand, then the global setting in a fresh tab
   osc52-clipboard.ts        # OSC 52 parser handler: write-only clipboard support for terminal apps
   restore-separator.ts      # Escape sequence that closes off a replayed buffer: leaves alt screen, resets TUI modes, moves under the old content, prints a dim "restored output, new session" line (#129)
   update-notice.ts          # Pure helpers: when to show the one-time update notice (minor/major bumps only)
